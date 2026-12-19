@@ -85,7 +85,7 @@ def _run_server() -> None:
 def main() -> None:
     _fix_stdio_for_windowed()
     os.chdir(str(APP_ROOT))
-    _log(f"Launching RootTrace v1.0.1 (frozen={getattr(sys, 'frozen', False)}, root={APP_ROOT})")
+    _log(f"Launching RootTrace v1.0.2 (frozen={getattr(sys, 'frozen', False)}, root={APP_ROOT})")
 
     server_thread = threading.Thread(target=_run_server, daemon=True)
     server_thread.start()
@@ -100,7 +100,7 @@ def main() -> None:
         import webview  # type: ignore
 
         webview.create_window(
-            title="RootTrace v1.0.1",
+            title="RootTrace v1.0.2",
             url=URL,
             width=1360,
             height=860,

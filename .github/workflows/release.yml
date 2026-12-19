@@ -31,6 +31,7 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean --onedir --windowed `
             --name RootTrace `
+            --icon "static/roottrace.ico" `
             --add-data "static;static" `
             --hidden-import app `
             --hidden-import storage `

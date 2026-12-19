@@ -1,5 +1,5 @@
 #define MyAppName "RootTrace"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "Shchypanov K."
 #define MyAppURL "https://github.com/ShchypanovK/RootTrace"
 #define MyAppExeName "RootTrace.exe"
@@ -14,9 +14,12 @@ AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
+DisableDirPage=no
 DisableProgramGroupPage=yes
 OutputDir=Output
 OutputBaseFilename=RootTrace_Setup
+SetupIconFile=static\roottrace.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

@@ -73,7 +73,7 @@ STATIC_DIR = _BUNDLE_DIR / "static" if (_BUNDLE_DIR / "static").is_dir() else (B
 ensure_dirs()
 ensure_standalone_workspace()
 
-app = FastAPI(title="RootTrace", version="1.0.1")
+app = FastAPI(title="RootTrace", version="1.0.2")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
