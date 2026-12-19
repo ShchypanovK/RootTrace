@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RootTrace v1.0.0 — Архівний пошук за GEDCOM</title>
+  <link rel="stylesheet" href="/static/style.css?v=1.0.0">
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Left sidebar: isolated trees & standalone persons -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-left">
+          <h1>RootTrace</h1>
+          <span class="version" data-i18n="subtitle">v1.0.0 · Multi-GEDCOM + Live CLI</span>
+          <div class="lang-switch" role="group" aria-label="Language">
+            <button type="button" id="btnLangUk" class="lang-btn active" onclick="setLanguage('uk')">UA</button>
+            <button type="button" id="btnLangEn" class="lang-btn" onclick="setLanguage('en')">EN</button>
+          </div>
+        </div>
+        <div class="brand-actions">
+          <button id="btnOpenSettings" class="btn-icon btn-icon-settings" data-i18n-title="btnSettingsTitle" title="Налаштування CLI-агента та бекапи" aria-label="Settings">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.2"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-half sidebar-half-top">
+        <div class="sidebar-section-header">
+          <span data-i18n="secTrees">Дерева (GEDCOM)</span>
+          <button id="btnOpenUpload" class="btn btn-primary btn-sm" data-i18n="btnUpload">+ Завантажити</button>
+        </div>
+        <div id="treeList" class="tree-list"></div>
+      </div>
+
+      <div class="sidebar-half sidebar-half-bottom">
+        <div class="sidebar-section-header">
+          <span data-i18n="secStandalone">Окремі персони</span>
+          <button id="btnOpenAddPerson" class="btn btn-primary btn-sm" data-i18n="btnAddPerson">+ Додати</button>
+        </div>
+        <input type="text" id="standaloneSearch" class="standalone-search" data-i18n-ph="phStandaloneSearch" placeholder="Пошук серед окремих...">
+        <div id="standaloneList" class="standalone-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div data-i18n="sidebarFooter">Дерева та окремі персони зберігаються ізольовано й ніколи не змішуються.</div>
+        <div class="sidebar-copyright">© Shchypanov K.</div>
+      </div>
+    </aside>
+
+    <!-- Middle column: active tree persons list -->
+    <section class="person-column">
+      <div class="active-tree-banner-wrap">
+        <div class="active-tree-banner" id="activeTreeBanner" data-i18n="bannerEmpty">
+          Оберіть або завантажте GEDCOM-дерево ліворуч
+        </div>
+        <button id="btnOpenAnchors" type="button" class="btn btn-secondary btn-xs hidden" data-i18n="btnAnchors" data-i18n-title="btnAnchorsTitle" title="Налаштувати двох основних осіб (чоловік і дружина) для позначки прямих предків">👥 Головна пара</button>
+      </div>
+
+      <div class="search-controls">
+        <input type="text" id="personSearch" data-i18n-ph="phPersonSearch" placeholder="Пошук за ПІБ, місцем, нотатками..." disabled>
+        <div class="filter-row">
+          <select id="personFilter" disabled>
+            <option value="all" data-i18n="fAll">Усі історичні</option>
+            <option value="direct_all" data-i18n="fDirectAll">★ Лише прямі предки (обидві лінії)</option>
+            <option value="direct_husband" data-i18n="fDirectHusb">★ Прямі предки — лінія чоловіка</option>
+            <option value="direct_wife" data-i18n="fDirectWife">★ Прямі предки — лінія дружини</option>
+            <option value="researched" data-i18n="fResearched">Уже перевірені (зі звітом)</option>
+            <option value="brick_walls" data-i18n="fBrickWalls">Тупики (предки вглиб без батьків)</option>
+            <option value="no_parents" data-i18n="fNoParents">Немає обох батьків</option>
+            <option value="no_birth_place" data-i18n="fNoBirthPlace">Невідоме місце народження</option>
+            <option value="with_artifacts" data-i18n="fWithArtifacts">З артефактами</option>
+          </select>
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkIncludeLiving" disabled> <span data-i18n="chkLiving">Живі</span>
+          </label>
+        </div>
+        <div class="list-stats" id="personListStats"></div>
+      </div>
+
+      <div id="personList" class="person-list"></div>
+    </section>
+
+    <!-- Right workspace: person card -->
+    <main class="workspace" id="workspace">
+      <div class="empty-state" id="emptyState">
+        <h2 data-i18n="emptyTitle">Оберіть предка для дослідження</h2>
+        <p data-i18n="emptyDesc">Завантажте один або кілька GEDCOM-файлів у лівій панелі, оберіть потрібне дерево та натисніть на персону.</p>
+      </div>
+
+      <div id="personWorkspace" class="person-workspace hidden">
+        <header class="person-header">
+          <div class="person-header-main">
+            <div class="person-title-row">
+              <h2 id="pFullName"></h2>
+              <span class="xref-tag" id="pXref"></span>
+              <span class="living-tag hidden" id="pLivingTag" data-i18n="tagLiving">Потенційно живий(а)</span>
+            </div>
+            <div class="person-dates" id="pDates"></div>
+            <div class="brick-flags" id="pBrickFlags"></div>
+          </div>
+          <div class="header-actions">
+            <button id="btnEditStandalone" type="button" class="btn btn-accent-outline btn-sm hidden" data-i18n="btnEditStandalone" data-i18n-title="btnEditStandaloneTitle" title="Редагувати картку окремої персони">✎ Редагувати</button>
+            <button id="btnPersonPlaceCache" type="button" class="btn btn-secondary btn-sm" data-i18n="btnPersonPlaceCache" data-i18n-title="btnPersonPlaceCacheTitle" title="Прив'язати населений пункт цієї персони до парафії та архіву">🏛 Парафія/архів</button>
+            <button id="btnOpenGedcomSummary" type="button" class="btn btn-secondary btn-sm" data-i18n="btnGedcomCard" data-i18n-title="btnGedcomCardTitle" title="Зведена картка персони">📋 Картка GEDCOM</button>
+          </div>
+        </header>
+
+        <div class="info-grid">
+          <div class="info-card info-card-family">
+            <h3 data-i18n="secFamily">Родина (у цьому дереві)</h3>
+            <div id="pFamilyLinks" class="family-links"></div>
+
+            <!-- Saved report hero box -->
+            <div id="familyReportBox" class="family-report-box">
+              <button id="btnOpenSavedReport" type="button" class="report-hero-btn" disabled>
+                <span class="report-hero-icon">📖</span>
+                <span class="report-hero-text">
+                  <strong id="reportHeroTitle" data-i18n="reportHeroTitleDefault">Підсумковий звіт дослідження</strong>
+                  <small id="reportHeroMeta" data-i18n="reportHeroMetaWait">Доступний після завершення пошуку</small>
+                </span>
+                <span class="report-hero-arrow">→</span>
+              </button>
+              <button id="btnRefreshData" type="button" class="btn btn-refresh btn-sm hidden" data-i18n="btnRefresh" data-i18n-title="btnRefreshTitle" title="Повторно перевірити архіви на нові оцифрування, зберігши всі попередні знахідки">🔄 Оновити</button>
+            </div>
+            <button id="btnJumpTodos" type="button" class="todo-jump-banner hidden"></button>
+          </div>
+
+          <div class="info-right-stack">
+            <div class="info-card info-card-variants">
+              <h3 data-i18n="secVariants">Варіанти прізвища</h3>
+              <div id="pGeoBadges" class="geo-badges-row hidden"></div>
+              <div id="pVariants" class="chips-row"></div>
+              <div id="pLatinVariants" class="chips-row chips-latin hidden"></div>
+            </div>
+            <div class="info-card info-card-search">
+              <div class="quick-card-head">
+                <h3 data-i18n="secQuickSearch">Швидкий пошук</h3>
+                <button id="btnToggleAllDbs" type="button" class="btn btn-secondary btn-xs" data-i18n="btnShowAllDbs">Показати всі бази</button>
+              </div>
+              <div id="pQuickLinks" class="quick-links"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="pNotesBox" class="notes-box hidden">
+          <strong data-i18n="lblGedcomNotes">Нотатки з GEDCOM:</strong> <span id="pNotesText"></span>
+        </div>
+        <div id="pPlaceCacheBox" class="place-cache-box hidden"></div>
+
+        <!-- Case tabs -->
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="agent"><span data-i18n="tabAgent">🤖 Пошук (CLI-агент)</span></button>
+          <button class="tab-btn" data-tab="todos"><span data-i18n="tabTodos">✅ У дерево</span> (<span id="cntTodos">0</span>)</button>
+          <button class="tab-btn" data-tab="artifacts"><span data-i18n="tabArtifacts">📎 Артефакти та фото</span> (<span id="cntArtifacts">0</span>)</button>
+          <button class="tab-btn" data-tab="logs"><span data-i18n="tabLogs">📋 Журнал перевірок</span> (<span id="cntLogs">0</span>)</button>
+          <button class="tab-btn" data-tab="letter"><span data-i18n="tabLetter">✉️ Лист до архіву</span></button>
+        </div>
+
+        <!-- Tab 1: CLI Agent Search -->
+        <div class="tab-panel tab-panel-agent active" id="tab-agent">
+          <div class="agent-controls">
+            <div class="scope-goal-row">
+              <div class="scope-inline">
+                <select id="agentScopeMode" class="scope-select">
+                  <option value="single" data-i18n="scopeSingle">Лише ця персона</option>
+                  <option value="lineage" data-i18n="scopeLineage">Лінія предків (за поколіннями)</option>
+                </select>
+              </div>
+              <input type="text" id="agentGoal" data-i18n-ph="phAgentGoal" placeholder="Уточнити завдання (необов'язково — за замовчуванням пошук документів, фото та походження)...">
+              <div class="agent-btn-row">
+                <button id="btnRunAgent" class="btn btn-primary" data-i18n="btnRunAgent">🔍 Пошук</button>
+                <button id="btnQuickTest" class="btn btn-accent-outline" data-i18n="btnQuickTest" data-i18n-title="btnQuickTestTitle" title="Перевірка зв'язку CLI за 5 секунд">⚡ Тест CLI</button>
+                <button id="btnStopAgent" class="btn btn-danger hidden" data-i18n="btnStopAgent">■ Стоп</button>
+                <button id="btnCopyPrompt" class="btn btn-secondary" data-i18n="btnCopyPrompt" data-i18n-title="btnCopyPromptTitle" title="Скопіювати промпт у буфер обміну">📋 Промпт</button>
+              </div>
+            </div>
+
+            <div id="lineageControls" class="lineage-controls hidden">
+              <div class="lineage-inputs-row">
+                <select id="lineageGenerations">
+                  <option value="1" data-i18n="gen1">1 покоління (батько і мати)</option>
+                  <option value="2" selected data-i18n="gen2">2 покоління (+ діди й бабусі)</option>
+                  <option value="3" data-i18n="gen3">3 покоління (+ прадіди й прабабусі)</option>
+                  <option value="4" data-i18n="gen4">4 покоління</option>
+                  <option value="5" data-i18n="gen5">5 поколінь</option>
+                </select>
+                <input type="text" id="lineageSurname" data-i18n-ph="phLineageSurn" placeholder="Фільтр за прізвищем гілки (необов'язково)">
+              </div>
+              <div id="lineagePreview" class="lineage-preview"></div>
+            </div>
+          </div>
+
+          <!-- Live progress bar -->
+          <div id="liveProgressBar" class="progress-bar hidden">
+            <div class="progress-left">
+              <span id="progressSpinner" class="spinner"></span>
+              <strong id="agentStatusBadge" data-i18n="statusReady">Готовий до пошуку</strong>
+              <span id="agentElapsed" class="progress-pill">00:00</span>
+            </div>
+            <div class="progress-right">
+              <span id="agentActivity" class="muted"></span>
+              <span id="agentBytes" class="muted"></span>
+            </div>
+          </div>
+
+          <!-- Adaptive terminal -->
+          <div class="terminal-wrap">
+            <div class="terminal-header">
+              <span data-i18n="termTitle">Хід пошуку (ізольована папка справи)</span>
+              <div class="terminal-tools">
+                <select id="runHistorySelect" class="run-history-select hidden"></select>
+                <button id="btnClearLog" type="button" class="btn btn-secondary btn-xs" data-i18n="btnClearLog" data-i18n-title="btnClearLogTitle" title="Очистити вікно логу">🧹 Очистити</button>
+                <span id="agentRunIdLabel" class="muted"></span>
+              </div>
+            </div>
+            <pre id="agentTerminal" class="terminal" data-i18n="termReady">Готовий до запуску. Натисніть «🔍 Пошук» або «⚡ Тест CLI».</pre>
+          </div>
+
+          <!-- Archive letter drafts -->
+          <div id="lettersSectionBox" class="letters-section-box hidden">
+            <h4 data-i18n="secLetters">✉️ Варіанти листів до архівів</h4>
+            <div id="caseLettersList" class="quick-links letters-grid"></div>
+          </div>
+
+          <div class="case-files-box">
+            <div class="case-files-header">
+              <h4 data-i18n="secCaseFiles">Додаткові матеріали справи</h4>
+              <label class="checkbox-label">
+                <input type="checkbox" id="chkShowServiceFiles">
+                <span id="serviceFilesLabel">Показати службові (0)</span>
+              </label>
+            </div>
+            <div id="caseFilesList" class="case-files-list"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Tree Checklist -->
+        <div class="tab-panel" id="tab-todos">
+          <div class="muted" style="margin-bottom:8px;font-size:12.5px;" data-i18n="todosHint">
+            Сюди автоматично потрапляють нові факти, знайдені агентом у звіті або під час розпізнавання документів (дати, місця, батьки, номери актів). Позначайте галочкою те, що вже перенесли в MyHeritage.
+          </div>
+          <form id="treeTodoForm" class="inline-form">
+            <input type="text" id="todoText" data-i18n-ph="phTodoText" placeholder="Що внести в дерево (напр. Смерть: 1899, акт № 39) *" required style="flex:2;">
+            <input type="text" id="todoSource" data-i18n-ph="phTodoSource" placeholder="Джерело (напр. Geneteka)">
+            <input type="url" id="todoUrl" data-i18n-ph="phTodoUrl" placeholder="Посилання (необов'язково)">
+            <select id="todoConfidence">
+              <option value="corroborated" data-i18n="stCorroborated">corroborated (підтверджено)</option>
+              <option value="single-source" selected data-i18n="stSingle">single-source (1 джерело)</option>
+              <option value="hypothesis" data-i18n="stHypothesis">hypothesis (гіпотеза)</option>
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="btnAddTodo">+ Додати пункт</button>
+          </form>
+          <div id="treeTodosList" class="todos-list"></div>
+        </div>
+
+        <!-- Tab 3: Artifacts & Photos -->
+        <div class="tab-panel" id="tab-artifacts">
+          <form id="artifactForm" class="inline-form">
+            <input type="text" id="artTitle" data-i18n-ph="phArtTitle" placeholder="Назва документа або фото *" required>
+            <select id="artType">
+              <option value="document" data-i18n="artTypeDoc">Документ / запис</option>
+              <option value="photo" data-i18n="artTypePhoto">Фотографія</option>
+              <option value="military" data-i18n="artTypeMil">Військова картка</option>
+              <option value="archive_reply" data-i18n="artTypeReply">Відповідь архіву</option>
+              <option value="link" data-i18n="artTypeLink">Зовнішнє посилання</option>
+            </select>
+            <select id="artStatus">
+              <option value="single-source" data-i18n="stSingle">single-source (1 джерело)</option>
+              <option value="corroborated" data-i18n="stCorroborated">corroborated (підтверджено)</option>
+              <option value="hypothesis" data-i18n="stHypothesis">hypothesis (гіпотеза)</option>
+              <option value="unresolved" data-i18n="stUnresolved">unresolved (неясно)</option>
+              <option value="contradicted" data-i18n="stContradicted">contradicted (суперечність)</option>
+            </select>
+            <input type="url" id="artUrl" data-i18n-ph="phArtUrl" placeholder="Посилання (якщо є)">
+            <input type="file" id="artFile" accept="image/*,.pdf,.txt,.html,.md">
+            <input type="text" id="artNotes" data-i18n-ph="phArtNotes" placeholder="Коротка нотатка / архівний шифр">
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="btnSaveArt">+ Зберегти артефакт</button>
+          </form>
+          <div id="gedcomMediaBox" class="gedcom-media-box hidden">
+            <div class="gedcom-media-head">
+              <strong><span data-i18n="gedMediaTitle">🖼 Фото та документи з GEDCOM</span> (<span id="cntGedcomMedia">0</span>)</strong>
+              <span class="muted" style="font-size:11.5px;" data-i18n="gedMediaHint">Оберіть скан документа, щоб завантажити його у справу та розпізнати текст для пошуку</span>
+            </div>
+            <div id="gedcomMediaList" class="gedcom-media-list"></div>
+          </div>
+          <div id="artifactsList" class="artifacts-list"></div>
+        </div>
+
+        <!-- Tab 4: Search Logs -->
+        <div class="tab-panel" id="tab-logs">
+          <form id="searchLogForm" class="inline-form">
+            <input type="text" id="logSource" data-i18n-ph="phLogSource" placeholder="База / архів (напр. Geneteka) *" required>
+            <input type="text" id="logQuery" data-i18n-ph="phLogQuery" placeholder="Запит (ПІБ / варіанти)">
+            <select id="logOutcome">
+              <option value="not_found" data-i18n="outNotFound">Не знайдено</option>
+              <option value="found" data-i18n="outFound">Знайдено</option>
+              <option value="partial" data-i18n="outPartial">Є зачіпка</option>
+              <option value="sent_request" data-i18n="outSent">Надіслано запит</option>
+              <option value="blocked" data-i18n="outBlocked">Недоступно / CAPTCHA</option>
+            </select>
+            <input type="text" id="logNotes" data-i18n-ph="phLogNotes" placeholder="Коментар">
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="btnAddLog">+ Додати запис</button>
+          </form>
+          <div id="searchLogsList" class="logs-list"></div>
+        </div>
+
+        <!-- Tab 5: Archive Letter -->
+        <div class="tab-panel" id="tab-letter">
+          <div class="letter-controls">
+            <input type="text" id="letterArchiveName" value="Державний архів" data-i18n-ph="phLetterArchive" placeholder="Назва архіву">
+            <button id="btnGenLetter" class="btn btn-primary btn-sm" data-i18n="btnGenLetter">Згенерувати чернетку</button>
+            <button id="btnCopyLetter" class="btn btn-secondary btn-sm" data-i18n="btnCopyLetter">📋 Скопіювати</button>
+            <button id="btnSaveLetterWord" class="btn btn-word btn-sm" data-i18n="btnSaveWord">📝 Зберегти у Word</button>
+          </div>
+          <textarea id="letterOutput" rows="14" class="letter-textarea" data-i18n-ph="phLetterOut" placeholder="Натисніть «Згенерувати чернетку»..."></textarea>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- In-window report viewer -->
+  <div id="reportViewer" class="report-viewer hidden">
+    <div class="report-viewer-bar report-viewer-top">
+      <button type="button" class="btn btn-primary btn-back-home" data-i18n="btnBackHome">← Назад на головну</button>
+      <div class="report-viewer-title" id="reportViewerTitle" data-i18n="reportHeroTitleDefault">Підсумковий звіт дослідження</div>
+      <div class="share-actions">
+        <button id="btnViewerSaveWord" type="button" class="btn btn-word btn-sm hidden" data-i18n="btnSaveWord" data-i18n-title="btnSaveLetterWordTitle" title="Завантажити лист у форматі Microsoft Word (.docx)">📝 Зберегти у Word</button>
+        <span class="muted" data-i18n="lblShare">Поділитися:</span>
+        <div class="share-format-toggle" role="group" aria-label="Share format">
+          <button id="btnShareFmtDocx" type="button" class="share-fmt-btn active" data-fmt="docx">Word</button>
+          <button id="btnShareFmtPdf" type="button" class="share-fmt-btn" data-fmt="pdf">PDF</button>
+        </div>
+        <button id="btnShareWhatsApp" type="button" class="btn btn-share btn-share-wa btn-sm" data-i18n-title="btnShareWaTitle" title="Підготувати файл (Word або PDF) і відкрити WhatsApp (Ctrl+V у чаті)">WhatsApp</button>
+        <button id="btnShareTelegram" type="button" class="btn btn-share btn-share-tg btn-sm" data-i18n-title="btnShareTgTitle" title="Підготувати файл (Word або PDF) і відкрити Telegram (Ctrl+V у чаті)">Telegram</button>
+        <button id="btnShareViber" type="button" class="btn btn-share btn-share-viber btn-sm" data-i18n-title="btnShareViberTitle" title="Підготувати файл (Word або PDF) і відкрити Viber (Ctrl+V у чаті)">Viber</button>
+        <button id="btnDownloadTxt" type="button" class="btn btn-word btn-sm" data-i18n="btnDownloadWord" data-i18n-title="btnDownloadWordTitle" title="Завантажити повний звіт у форматі Microsoft Word (.docx)">📝 Word</button>
+        <button id="btnDownloadPdf" type="button" class="btn btn-pdf btn-sm" data-i18n="btnDownloadPdf" data-i18n-title="btnDownloadPdfTitle" title="Завантажити повний звіт у форматі PDF (.pdf)">📄 PDF</button>
+        <a id="reportViewerExternal" class="btn btn-secondary btn-sm" target="_blank" rel="noopener" data-i18n-title="btnOpenBrowserTitle" title="Відкрити у браузері">↗</a>
+      </div>
+    </div>
+
+    <div id="shareToastBar" class="share-toast hidden"></div>
+
+    <div class="report-viewer-body">
+      <iframe id="reportViewerFrame" class="report-viewer-frame hidden" title="Research Report"></iframe>
+      <pre id="reportViewerText" class="report-viewer-text hidden"></pre>
+    </div>
+
+    <div class="report-viewer-bar report-viewer-bottom">
+      <button type="button" class="btn btn-primary btn-back-home" data-i18n="btnBackHome">← Назад на головну</button>
+      <span class="muted" data-i18n="viewerFooter">RootTrace · Перегляд збереженого матеріалу</span>
+    </div>
+  </div>
+
+  <!-- Modal: Side-by-side Document Photo + Editable OCR Verification -->
+  <div id="modalOcrViewer" class="modal hidden">
+    <div class="modal-card ocr-modal-card">
+      <div class="ocr-modal-header">
+        <div>
+          <h3 id="ocrViewerTitle" style="margin:0;" data-i18n="modalOcrTitle">Перевірка документа та розшифровки</h3>
+          <div class="muted" style="margin-top:2px;" data-i18n="ocrOrigLangNote">Текст зберігається мовою оригіналу документа (без перекладу) — ви можете виправити неточності й зберегти.</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+          <button type="button" id="btnOcrZoom" class="btn btn-secondary btn-sm" data-i18n="btnZoomToggle">🔍 Збільшити / Зменшити</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModals()">✕</button>
+        </div>
+      </div>
+      <div class="ocr-split-layout">
+        <div class="ocr-img-pane" id="ocrImgPane">
+          <img id="ocrViewerImg" class="ocr-viewer-img" alt="Document scan">
+          <iframe id="ocrViewerPdf" class="ocr-viewer-pdf hidden" title="PDF document"></iframe>
+          <div id="ocrViewerNoImg" class="muted hidden" style="padding:24px;text-align:center;" data-i18n="ocrNoFile">Файл зображення не прикріплено.</div>
+        </div>
+        <div class="ocr-text-pane">
+          <textarea id="ocrViewerText" class="ocr-viewer-textarea" data-i18n-ph="ocrEmptyPh" placeholder="Текст ще не розпізнано. Натисніть «Розпізнати текст» або введіть розшифровку вручну..."></textarea>
+          <div class="ocr-text-actions">
+            <span id="ocrViewerSavedMsg" class="ocr-saved-msg hidden" data-i18n="ocrSavedMsg">✓ Розшифровку збережено</span>
+            <div style="display:flex;gap:8px;margin-left:auto;">
+              <button type="button" id="btnOcrViewerRerun" class="btn btn-accent-outline btn-sm" data-i18n="btnRerunOcr">📄 Розпізнати знову</button>
+              <button type="button" id="btnOcrViewerSave" class="btn btn-primary btn-sm" data-i18n="btnSaveOcr">💾 Зберегти правки</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="closeModals()" data-i18n="btnClose">Закрити</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Upload GEDCOM -->
+  <div id="modalUpload" class="modal hidden">
+    <div class="modal-card">
+      <h3 data-i18n="modalUploadTitle">Завантажити нове GEDCOM-дерево</h3>
+      <form id="uploadTreeForm">
+        <label data-i18n="lblTreeName">Назва дерева (наприклад, «Основне MyHeritage»):</label>
+        <input type="text" id="uploadTreeName" data-i18n-ph="phTreeName" placeholder="Залиште порожнім — візьмемо з назви файлу">
+        <label data-i18n="lblGedFile">Файл .ged:</label>
+        <input type="file" id="uploadTreeFile" accept=".ged,.gedcom" required>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnCancel">Скасувати</button>
+          <button type="submit" class="btn btn-primary" data-i18n="btnUploadSubmit">Завантажити та ізолювати</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: CLI Settings & Backups -->
+  <div id="modalSettings" class="modal hidden">
+    <div class="modal-card">
+      <h3 data-i18n="modalSettingsTitle">Налаштування CLI-агента</h3>
+      <form id="settingsForm">
+        <label data-i18n="lblCliPreset">Пресет CLI:</label>
+        <select id="cfgPreset"></select>
+
+        <label data-i18n="lblCliCmd">Шаблон команди запуску (виконується в папці справи):</label>
+        <input type="text" id="cfgCommand" required>
+        <small class="muted" data-i18n-html="lblCliCmdHint">Підтримує <code>{add_dir_flag}</code> (шлях до скіла) та <code>{prompt_file_instruction}</code>.</small>
+
+        <label data-i18n-html="lblSkillPath">Шлях до локального скіла <code>ex-ussr-kinship-research</code> (необов'язково):</label>
+        <input type="text" id="cfgSkillPath" placeholder="T:\RootTrace\skills\ex-ussr-kinship-research">
+
+        <label class="checkbox-label" style="margin-top:10px;">
+          <input type="checkbox" id="cfgHideLiving"> <span data-i18n="lblHideLiving">Приховувати дані потенційно живих родичів у промптах агента</span>
+        </label>
+
+        <label class="checkbox-label" style="margin-top:8px;">
+          <input type="checkbox" id="cfgHasFS"> <span data-i18n="lblHasFS">У мене є акаунт FamilySearch — додавати у звіти прямі посилання на каталог і плівки FS</span>
+        </label>
+        <label class="checkbox-label" style="margin-top:8px;">
+          <input type="checkbox" id="cfgHasJG"> <span data-i18n="lblHasJG">У мене є акаунт JewishGen — додавати у звіти прямі посилання на JewishGen</span>
+        </label>
+        <label class="checkbox-label" style="margin-top:8px;">
+          <input type="checkbox" id="cfgHasMH"> <span data-i18n="lblHasMH">У мене є акаунт MyHeritage — показувати кнопку швидкого пошуку MyHeritage</span>
+        </label>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnClose">Закрити</button>
+          <button type="submit" class="btn btn-primary" data-i18n="btnSave">Зберегти</button>
+        </div>
+      </form>
+
+      <div class="backups-section">
+        <div class="backups-head">
+          <strong data-i18n-html="secBackups">💾 Резервні копії (<code>data/</code>)</strong>
+          <button type="button" id="btnCreateBackupNow" class="btn btn-accent-outline btn-xs" data-i18n="btnBackupNow">Створити бекап зараз</button>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:6px;" data-i18n="backupsHint">
+          Автоматичний бекап також створюється перед кожним оновленням GEDCOM (зберігаються останні 5 копій).
+        </div>
+        <div id="backupsList" class="backups-list"></div>
+      </div>
+
+      <div class="backups-section export-ged-section">
+        <div class="backups-head">
+          <strong data-i18n="secExportGed">📤 Експорт дерева у GEDCOM (.ged)</strong>
+        </div>
+        <div class="ged-export-warning" data-i18n="exportGedWarn">
+          Експортує дерево у файл .ged разом із нотатками досліджень — зручно для архівної копії або перенесення в інші програми (Gramps, Ancestry, Geni тощо). ⚠️ Увага для MyHeritage: завантаження .ged на MyHeritage створює нове окреме дерево, а не оновлює існуюче (втрачаються прив'язки Smart Matches, ДНК і частина фото). Для основного дерева на MyHeritage переносьте знахідки вручну за чек-листом «✅ У дерево».
+        </div>
+        <div class="export-ged-row">
+          <select id="cfgExportTreeSelect"></select>
+          <button type="button" id="btnSettingsExportGed" class="btn btn-secondary btn-sm" data-i18n="btnSettingsExportGed">⬇ Завантажити .ged</button>
+        </div>
+      </div>
+
+      <div class="backups-section">
+        <div class="backups-head">
+          <strong data-i18n="secUpdates">🔄 Оновлення (GitHub)</strong>
+          <button type="button" id="btnCheckUpdates" class="btn btn-accent-outline btn-xs" data-i18n="btnCheckUpdates">Перевірити оновлення</button>
+        </div>
+        <div id="updatesStatusBox" class="muted" style="font-size:12px;" data-i18n="updatesIdle">
+          Перевіряє нову версію RootTrace та оновлення скіла ex-ussr-kinship-research.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add / Edit Standalone Person -->
+  <div id="modalStandalonePerson" class="modal hidden">
+    <div class="modal-card modal-card-wide">
+      <h3 id="modalStandaloneTitle" data-i18n="modalStandaloneAdd">Додати людину для пошуку</h3>
+      <form id="standalonePersonForm">
+        <input type="hidden" id="spEditXref" value="">
+        <div class="form-grid-2">
+          <div>
+            <label for="spSurname" data-i18n="lblSurname">Прізвище *</label>
+            <input type="text" id="spSurname" data-i18n-ph="phSpSurname" placeholder="Напр. Покаржевський">
+          </div>
+          <div>
+            <label for="spMaidenSurname" data-i18n="lblMaiden">Дівоче / попереднє прізвище</label>
+            <input type="text" id="spMaidenSurname" data-i18n-ph="phSpMaiden" placeholder="Якщо змінювалося">
+          </div>
+          <div>
+            <label for="spGivenName" data-i18n="lblGiven">Ім'я *</label>
+            <input type="text" id="spGivenName" data-i18n-ph="phSpGiven" placeholder="Напр. Іван / Ян">
+          </div>
+          <div>
+            <label for="spPatronymic" data-i18n="lblPatronymic">По батькові</label>
+            <input type="text" id="spPatronymic" data-i18n-ph="phSpPatr" placeholder="Напр. Олександрович">
+          </div>
+          <div>
+            <label for="spBirthDate" data-i18n="lblBirthDate">Дата народження</label>
+            <input type="text" id="spBirthDate" data-i18n-ph="phSpBirthDate" placeholder="Напр. 1885 або 12.05.1892">
+          </div>
+          <div>
+            <label for="spBirthPlace" data-i18n="lblBirthPlace">Місце народження</label>
+            <input type="text" id="spBirthPlace" data-i18n-ph="phSpBirthPlace" placeholder="Місто, село, повіт, губернія">
+          </div>
+          <div>
+            <label for="spResidencePlace" data-i18n="lblResPlace">Місце проживання</label>
+            <input type="text" id="spResidencePlace" data-i18n-ph="phSpResPlace" placeholder="Де жив(ла), працював(ла)">
+          </div>
+          <div>
+            <label for="spMarriageDate" data-i18n="lblMarrDate">Дата одруження</label>
+            <input type="text" id="spMarriageDate" data-i18n-ph="phSpDate" placeholder="Рік або точна дата">
+          </div>
+          <div>
+            <label for="spDeathDate" data-i18n="lblDeathDate">Дата смерті</label>
+            <input type="text" id="spDeathDate" data-i18n-ph="phSpDate" placeholder="Рік або точна дата">
+          </div>
+          <div>
+            <label for="spDeathPlace" data-i18n="lblDeathPlace">Місце смерті</label>
+            <input type="text" id="spDeathPlace" data-i18n-ph="phSpDeathPlace" placeholder="Місто, регіон, кладовище">
+          </div>
+          <div>
+            <label for="spSpouseName" data-i18n="lblSpouseName">Чоловік / дружина</label>
+            <input type="text" id="spSpouseName" data-i18n-ph="phSpSpouse" placeholder="ПІБ чоловіка/дружини">
+          </div>
+          <div>
+            <label for="spReligion" data-i18n="lblReligionField">Віросповідання / національність</label>
+            <input type="text" id="spReligion" data-i18n-ph="phSpReligion" placeholder="Православний, католик, юдей...">
+          </div>
+          <div>
+            <label for="spSex" data-i18n="lblSex">Стать</label>
+            <select id="spSex">
+              <option value="" data-i18n="sexUnset">Не вказано</option>
+              <option value="M" data-i18n="sexM">Чоловіча</option>
+              <option value="F" data-i18n="sexF">Жіноча</option>
+            </select>
+          </div>
+        </div>
+        <label for="spNotes" data-i18n="lblSpNotes">Батьки, служба та додаткові нотатки</label>
+        <textarea id="spNotes" rows="3" data-i18n-ph="phSpNotes" placeholder="Імена батьків, братів/сестер, стан, відомі архівні зачіпки..."></textarea>
+        <div class="sp-files-box">
+          <label for="spFiles" data-i18n="lblSpFiles">Фото, скани документів або PDF (необов'язково)</label>
+          <input type="file" id="spFiles" multiple accept="image/*,.pdf,application/pdf">
+          <div id="spFilesList" class="sp-files-list hidden"></div>
+          <small class="muted" data-i18n="hintSpFiles">Можна обрати кілька файлів (.jpg, .png, .webp, .tif, .pdf). Якщо не розпізнати їх вручну, програма автоматично розшифрує їх перед запуском пошуку.</small>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnCancel">Скасувати</button>
+          <button type="submit" class="btn btn-primary" id="btnSaveStandalone" data-i18n="btnSaveStandalone">Зберегти та відкрити пошук</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Main Couple Anchors -->
+  <div id="modalAnchors" class="modal hidden">
+    <div class="modal-card">
+      <h3 data-i18n="modalAnchorsTitle">Головна пара дерева (прямі предки)</h3>
+      <p class="muted" style="margin-top:0;" data-i18n="anchorsDesc">
+        RootTrace автоматично знаходить двох основних членів подружжя, що поєднують дві головні гілки дерева, і позначає їхніх прямих предків зірочкою ★. Ви можете підтвердити або змінити вибір нижче.
+      </p>
+      <form id="anchorsForm">
+        <label for="anchorHusbandSearch" data-i18n="lblAnchorHusb">Основна особа 1 (чоловік):</label>
+        <input type="text" id="anchorHusbandSearch" data-i18n-ph="phAnchorSearch" placeholder="Фільтр за прізвищем або ім'ям...">
+        <select id="anchorHusbandSelect" size="5" style="margin-top:4px;"></select>
+
+        <label for="anchorWifeSearch" style="margin-top:12px;" data-i18n="lblAnchorWife">Основна особа 2 (дружина):</label>
+        <input type="text" id="anchorWifeSearch" data-i18n-ph="phAnchorSearch" placeholder="Фільтр за прізвищем або ім'ям...">
+        <select id="anchorWifeSelect" size="5" style="margin-top:4px;"></select>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnClose">Закрити</button>
+          <button type="submit" class="btn btn-primary" data-i18n="btnSaveAnchors">Зберегти головну пару</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Reimport GEDCOM -->
+  <div id="modalReimport" class="modal hidden">
+    <div class="modal-card">
+      <h3 data-i18n="modalReimportTitle">Оновити GEDCOM-файл дерева</h3>
+      <p class="muted" id="reimportTreeLabel" style="margin-top:0;font-weight:600;color:var(--text);"></p>
+      <p class="muted" style="margin-top:4px;" data-i18n-html="reimportDesc">
+        Перед оновленням автоматично створюється резервна копія папки <code>data/</code>. Усі перевірені картки, звіти, чек-лист «У дерево», листи, артефакти, журнал перевірок та головна пара зберігаються.
+      </p>
+      <form id="reimportTreeForm">
+        <input type="hidden" id="reimportTreeId" value="">
+        <label for="reimportTreeFile" data-i18n="lblNewGed">Новий файл .ged:</label>
+        <input type="file" id="reimportTreeFile" accept=".ged,.gedcom" required>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnCancel">Скасувати</button>
+          <button type="submit" class="btn btn-primary" data-i18n="btnReimportSubmit">Оновити GEDCOM</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Place -> Parish / Archive Directory -->
+  <div id="modalPlaceCache" class="modal hidden">
+    <div class="modal-card modal-card-wide">
+      <h3 data-i18n="modalPlaceTitle">🏛 Довідник: Населений пункт → Парафія / Архів</h3>
+      <p class="muted" style="margin-top:0;font-size:12.5px;" data-i18n="placeDesc">
+        Закріпіть за селом чи містом парафію, повіт і архів зберігання — підказка автоматично з'являтиметься у всіх родичів із цього місця й передаватиметься агенту (як орієнтир, з урахуванням можливих переїздів).
+      </p>
+      <form id="placeCacheForm" class="place-cache-form">
+        <input type="hidden" id="pcEditId" value="">
+        <div class="form-grid-2">
+          <div>
+            <label for="pcLabel" data-i18n="lblPcPlace">Населений пункт / ключове місце *</label>
+            <input type="text" id="pcLabel" data-i18n-ph="phPcLabel" placeholder="Напр. Izbica Kujawska або с. Ляхова" required>
+          </div>
+          <div>
+            <label for="pcParish" data-i18n="lblPcParish">Парафія / церква / синагога</label>
+            <input type="text" id="pcParish" data-i18n-ph="phPcParish" placeholder="Напр. par. Izbica Kujawska або Покровська ц.">
+          </div>
+          <div>
+            <label for="pcRegion" data-i18n="lblPcRegion">Повіт / губернія / регіон</label>
+            <input type="text" id="pcRegion" data-i18n-ph="phPcRegion" placeholder="Напр. Балтський повіт, Подільська губ.">
+          </div>
+          <div>
+            <label for="pcArchive" data-i18n="lblPcArchive">Архів зберігання</label>
+            <input type="text" id="pcArchive" data-i18n-ph="phPcArchive" placeholder="Напр. ДАХмО або AD Włocławek / AP Toruń">
+          </div>
+          <div>
+            <label for="pcFund" data-i18n="lblPcFund">Фонди / роки / шифри</label>
+            <input type="text" id="pcFund" data-i18n-ph="phPcFund" placeholder="Напр. ф. 315 оп. 1 (1806–1875)">
+          </div>
+          <div>
+            <label for="pcEmail" data-i18n="lblPcEmail">E-mail архіву (для листів)</label>
+            <input type="text" id="pcEmail" placeholder="archiwum@diecezja.wloclawek.pl">
+          </div>
+          <div>
+            <label for="pcUrl" data-i18n="lblPcUrl">Посилання на каталог / фонд</label>
+            <input type="url" id="pcUrl" placeholder="https://...">
+          </div>
+          <div>
+            <label for="pcNotes" data-i18n="lblPcNotes">Примітка</label>
+            <input type="text" id="pcNotes" data-i18n-ph="phPcNotes" placeholder="Напр. ранні книги до 1829 у парафії">
+          </div>
+        </div>
+        <div class="modal-actions" style="margin-top:10px;">
+          <button type="button" id="btnResetPlaceForm" class="btn btn-secondary btn-sm hidden" data-i18n="btnResetForm">Скинути форму</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="btnSavePlaceCache" data-i18n="btnSavePlace">+ Зберегти прив'язку</button>
+        </div>
+      </form>
+      <div id="placeCacheList" class="place-cache-list"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnClose">Закрити</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/i18n.js?v=1.0.0"></script>
+  <script src="/static/app.js?v=1.0.0"></script>
+</body>
+</html>

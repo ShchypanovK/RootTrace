@@ -1,0 +1,33 @@
+# User data & private genealogy trees (NEVER commit!)
+data/
+*.ged
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.log
+
+# Python / virtual environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Build & installer outputs
+build/
+dist/
+Output/
+*.spec
+*.zip
+*.exe
+
+# Environment / secrets / OS junk
+.env
+.env.*
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

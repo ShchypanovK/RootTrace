@@ -1,0 +1,2434 @@
+/* RootTrace v0.9.0 frontend — Ukrainian (default) & English UI, side-by-side OCR verification */
+
+const state = {
+  lang: "uk",
+  trees: [],
+  activeTreeId: null,
+  activePersonXref: null,
+  activePersonName: "",
+  activeRunId: null,
+  runStartedAtMs: null,
+  runPollTimer: null,
+  elapsedTimer: null,
+  config: null,
+  presets: {},
+  currentCaseFiles: [],
+  currentAgentRuns: [],
+  currentCaseSummary: {},
+  standalonePersons: [],
+  currentPersonDetail: null,
+  currentQuickLinks: [],
+  showAllDbs: false,
+  ocrArtifactId: null,
+};
+
+function t(key, vars = null) {
+  const dict = (window.RT_I18N && window.RT_I18N[state.lang]) || (window.RT_I18N && window.RT_I18N.uk) || {};
+  const fallback = (window.RT_I18N && window.RT_I18N.uk) || {};
+  let s = dict[key] !== undefined ? dict[key] : (fallback[key] !== undefined ? fallback[key] : key);
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      s = s.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return s;
+}
+
+function applyI18n() {
+  document.documentElement.lang = state.lang;
+  document.title = t("appTitle");
+  const btnUk = document.getElementById("btnLangUk");
+  const btnEn = document.getElementById("btnLangEn");
+  if (btnUk) btnUk.classList.toggle("active", state.lang === "uk");
+  if (btnEn) btnEn.classList.toggle("active", state.lang === "en");
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const k = el.getAttribute("data-i18n");
+    if (k) el.textContent = t(k);
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+    const k = el.getAttribute("data-i18n-html");
+    if (k) el.innerHTML = t(k);
+  });
+  document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
+    const k = el.getAttribute("data-i18n-ph");
+    if (k) el.setAttribute("placeholder", t(k));
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    const k = el.getAttribute("data-i18n-title");
+    if (k) el.setAttribute("title", t(k));
+  });
+  const archInput = document.getElementById("letterArchiveName");
+  if (archInput) {
+    const val = (archInput.value || "").trim();
+    if (!val || val === "Державний архів" || val === "State Archive" || val === "Государственный архив") {
+      archInput.value = t("defaultArchiveName");
+    }
+  }
+}
+
+window.setLanguage = async function (lang) {
+  const clean = lang === "en" ? "en" : "uk";
+  if (state.lang === clean) return;
+  state.lang = clean;
+  applyI18n();
+  try {
+    await api("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: clean }),
+    });
+  } catch (_) {}
+  renderTreeList();
+  renderStandaloneList();
+  if (state.activeTreeId === "_standalone") {
+    $("activeTreeBanner").textContent = t("bannerStandalone");
+    if (state.activePersonXref) await selectStandalonePerson(state.activePersonXref);
+  } else if (state.activeTreeId) {
+    updateTreeBanner();
+    await loadPersons();
+    if (state.activePersonXref) await selectPerson(state.activePersonXref);
+  } else {
+    $("activeTreeBanner").textContent = state.trees.length ? t("bannerEmpty") : t("bannerNoTrees");
+  }
+};
+
+const $ = (id) => document.getElementById(id);
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+
+const GED_MONTHS = {
+  JAN: "01", FEB: "02", MAR: "03", APR: "04", MAY: "05", JUN: "06",
+  JUL: "07", AUG: "08", SEP: "09", OCT: "10", NOV: "11", DEC: "12",
+  "ЯНВ": "01", "ФЕВ": "02", "МАР": "03", "АПР": "04", "МАЙ": "05", "МАЯ": "05", "ИЮН": "06",
+  "ИЮЛ": "07", "АВГ": "08", "СЕН": "09", "ОКТ": "10", "НОЯ": "11", "ДЕК": "12",
+};
+
+function fmtGedcomDate(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "?";
+  // BET d1 AND d2
+  const bet = s.match(/^BET\s+(.+?)\s+AND\s+(.+)$/i);
+  if (bet) return `${fmtGedcomDate(bet[1])}–${fmtGedcomDate(bet[2])}`;
+
+  let prefix = "";
+  let rest = s;
+  const prefM = rest.match(/^(ABT|ABOUT|CAL|EST|CIR|CA\.?|BEF|BEFORE|AFT|AFTER)\s+(.+)$/i);
+  if (prefM) {
+    const tag = prefM[1].toUpperCase();
+    prefix = tag.startsWith("BEF") ? t("dateBef") : tag.startsWith("AFT") ? t("dateAft") : t("dateAbt");
+    rest = prefM[2].trim();
+  }
+  // ISO yyyy-mm-dd
+  const iso = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) return `${prefix}${iso[3].padStart(2, "0")}.${iso[2].padStart(2, "0")}.${iso[1]}`;
+
+  // dd MON yyyy (e.g. 12 APR 1832)
+  const full = rest.match(/^(\d{1,2})\s+([A-Za-zА-Яа-яЁё]{3,})\.?\s+(\d{4})$/);
+  if (full) {
+    const mon = GED_MONTHS[full[2].slice(0, 3).toUpperCase()];
+    if (mon) return `${prefix}${full[1].padStart(2, "0")}.${mon}.${full[3]}`;
+  }
+  // MON yyyy (e.g. APR 1832)
+  const monY = rest.match(/^([A-Za-zА-Яа-яЁё]{3,})\.?\s+(\d{4})$/);
+  if (monY) {
+    const mon = GED_MONTHS[monY[1].slice(0, 3).toUpperCase()];
+    if (mon) return `${prefix}${mon}.${monY[2]}`;
+  }
+  // d.m.yyyy or d/m/yyyy
+  const dmy = rest.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);
+  if (dmy) return `${prefix}${dmy[1].padStart(2, "0")}.${dmy[2].padStart(2, "0")}.${dmy[3]}`;
+
+  return `${prefix}${rest}`;
+}
+
+function fmtNiceDate(isoStr) {
+  if (!isoStr) return "";
+  const clean = String(isoStr).replace("T", " ").slice(0, 16);
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/);
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}` : clean;
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data.detail) msg = data.detail;
+    } catch (_) {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+/* ---------------- In-Window Report Viewer ---------------- */
+
+async function downloadAsWord(title, content, filenameBase) {
+  const res = await fetch("/api/export-docx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: title || t("tabLetter"),
+      content: content || "",
+      filename: `${filenameBase || "letter"}.docx`,
+    }),
+  });
+  if (!res.ok) throw new Error(t("wordExportErr"));
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${filenameBase || "letter"}.docx`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 500);
+}
+
+function openInAppViewer(url, title, isHtml = true, allowWordExport = false) {
+  const viewer = $("reportViewer");
+  const frame = $("reportViewerFrame");
+  const textEl = $("reportViewerText");
+
+  $("reportViewerTitle").textContent = title || t("reportHeroTitleDefault");
+  $("reportViewerExternal").href = url;
+  $("btnViewerSaveWord").classList.toggle("hidden", !allowWordExport);
+  $("shareToastBar").classList.add("hidden");
+  viewer.classList.remove("hidden");
+  viewer.scrollTop = 0;
+
+  if (isHtml) {
+    textEl.classList.add("hidden");
+    frame.classList.remove("hidden");
+    frame.style.height = "75vh";
+    frame.onload = () => {
+      try {
+        const doc = frame.contentDocument || frame.contentWindow.document;
+        if (doc && doc.body) {
+          doc.querySelectorAll("a[href]").forEach((a) => {
+            const href = (a.getAttribute("href") || "").trim();
+            if (/^https?:\/\//i.test(href)) {
+              a.setAttribute("target", "_blank");
+              a.setAttribute("rel", "noopener noreferrer");
+            }
+          });
+          const h = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight, 520);
+          frame.style.height = `${h + 36}px`;
+        }
+      } catch (_) {
+        frame.style.height = "82vh";
+      }
+    };
+    frame.src = url + (url.includes("?") ? "&" : "?") + "_t=" + Date.now();
+  } else {
+    frame.classList.add("hidden");
+    frame.src = "about:blank";
+    textEl.classList.remove("hidden");
+    textEl.textContent = t("loadingMaterial");
+    fetch(url)
+      .then((r) => r.text())
+      .then((txt) => {
+        // Render clickable Markdown links [label](https://...) and bare URLs safely
+        const placeholders = [];
+        let safe = esc(txt);
+        safe = safe.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) => {
+          const idx = placeholders.length;
+          placeholders.push(`<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+          return `@@LINK_${idx}@@`;
+        });
+        safe = safe.replace(/(https?:\/\/[^\s<>"')\]]+)/g, (href) => {
+          const clean = href.replace(/[.,;:!?]+$/, "");
+          const tail = href.slice(clean.length);
+          return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${tail}`;
+        });
+        safe = safe.replace(/@@LINK_(\d+)@@/g, (_, i) => placeholders[Number(i)] || "");
+        textEl.innerHTML = safe;
+      })
+      .catch(() => {
+        textEl.textContent = t("failedLoadFile");
+      });
+  }
+}
+
+function getViewerSharePayload(maxChars = 600) {
+  const title = $("reportViewerTitle").textContent || t("reportHeroTitleDefault");
+  let bodyText = "";
+  const frame = $("reportViewerFrame");
+  const textEl = $("reportViewerText");
+  if (!frame.classList.contains("hidden")) {
+    try {
+      const doc = frame.contentDocument || frame.contentWindow.document;
+      if (doc && doc.body) bodyText = (doc.body.innerText || "").trim();
+    } catch (_) {}
+  } else if (!textEl.classList.contains("hidden")) {
+    bodyText = (textEl.textContent || "").trim();
+  }
+  const normalized = bodyText.replace(/\n{3,}/g, "\n\n");
+  const snippet = normalized.slice(0, maxChars);
+  const shortText = snippet
+    ? `${title}\n\n${snippet}${normalized.length > maxChars ? "..." : ""}`
+    : title;
+  const fullCopyText = normalized ? `${title}\n\n${normalized}` : title;
+  return { title, shortText, fullCopyText };
+}
+
+$("btnViewerSaveWord").addEventListener("click", async () => {
+  const { title } = getViewerSharePayload();
+  const textEl = $("reportViewerText");
+  const frame = $("reportViewerFrame");
+  let content = "";
+  if (!textEl.classList.contains("hidden")) {
+    content = textEl.textContent || "";
+  } else {
+    try {
+      const doc = frame.contentDocument || frame.contentWindow.document;
+      if (doc && doc.body) content = doc.body.innerText || "";
+    } catch (_) {}
+  }
+  const safeBase = (title || "pismo_v_arhiv").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60);
+  await downloadAsWord(title, content, safeBase);
+});
+
+let shareFormat = localStorage.getItem("roottrace_share_fmt") || "docx";
+
+function setShareFormat(fmt) {
+  shareFormat = fmt === "pdf" ? "pdf" : "docx";
+  localStorage.setItem("roottrace_share_fmt", shareFormat);
+  if ($("btnShareFmtDocx")) $("btnShareFmtDocx").classList.toggle("active", shareFormat === "docx");
+  if ($("btnShareFmtPdf")) $("btnShareFmtPdf").classList.toggle("active", shareFormat === "pdf");
+}
+setShareFormat(shareFormat);
+if ($("btnShareFmtDocx")) $("btnShareFmtDocx").addEventListener("click", () => setShareFormat("docx"));
+if ($("btnShareFmtPdf")) $("btnShareFmtPdf").addEventListener("click", () => setShareFormat("pdf"));
+
+async function prepareAndShareTxt(target, forceFmt = null) {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  const fmt = forceFmt || (target === "download" ? "docx" : shareFormat);
+  const toast = $("shareToastBar");
+  toast.classList.remove("hidden");
+  if (fmt === "pdf") toast.textContent = t("toastPdfPreparing");
+  try {
+  const { title, fullCopyText } = getViewerSharePayload(500000);
+  let htmlContent = "";
+  const frame = $("reportViewerFrame");
+  if (!frame.classList.contains("hidden")) {
+    try {
+      const doc = frame.contentDocument || frame.contentWindow.document;
+      if (doc && doc.documentElement) htmlContent = doc.documentElement.outerHTML;
+    } catch (_) {}
+  }
+  const endpoint = fmt === "pdf" ? "prepare-share-pdf" : "prepare-share-docx";
+  const res = await api(
+    `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/${endpoint}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        person_name: state.activePersonName || state.activePersonXref,
+        title,
+        content: fullCopyText,
+        html_content: htmlContent,
+        launch_viber: target === "viber",
+      }),
+    }
+  );
+
+  if (fmt === "pdf" && (res.use_browser_print || !res.ok)) {
+    toast.textContent = t("toastPdfFallback");
+    if (!frame.classList.contains("hidden") && frame.contentWindow) {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } else {
+      window.print();
+    }
+    return;
+  }
+
+  if (target === "download" || !res.clipboard_ok) {
+    const resp = await fetch(res.download_url);
+    const blob = await resp.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = res.filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 500);
+  }
+
+  if (target === "download") {
+    toast.textContent = t("toastSaved", { name: res.filename });
+    return;
+  }
+
+  const appLabel = target === "whatsapp" ? "WhatsApp" : target === "viber" ? "Viber" : "Telegram";
+  if (res.clipboard_ok) {
+    toast.textContent = t("toastCopiedWin", { name: res.filename, app: appLabel });
+  } else {
+    toast.textContent = t("toastDownloaded", { name: res.filename, app: appLabel });
+  }
+
+  if (target === "whatsapp") {
+    window.open("https://web.whatsapp.com/", "_blank", "noopener");
+  } else if (target === "telegram") {
+    window.open("https://web.telegram.org/", "_blank", "noopener");
+  } else if (target === "viber" && !res.viber_launched) {
+    window.open("viber://forward?text=" + encodeURIComponent(title || "RootTrace"), "_blank");
+  }
+  } catch (err) {
+    toast.textContent = "⚠️ " + (err && err.message ? err.message : String(err));
+  }
+}
+
+async function downloadReportPdf() {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  const btn = $("btnDownloadPdf");
+  const toast = $("shareToastBar");
+  toast.classList.remove("hidden");
+  toast.textContent = t("toastPdfPreparing");
+  if (btn) btn.disabled = true;
+  try {
+    const { title, fullCopyText } = getViewerSharePayload(500000);
+    let htmlContent = "";
+    const frame = $("reportViewerFrame");
+    if (!frame.classList.contains("hidden")) {
+      try {
+        const doc = frame.contentDocument || frame.contentWindow.document;
+        if (doc && doc.documentElement) htmlContent = doc.documentElement.outerHTML;
+      } catch (_) {}
+    }
+    const res = await api(
+      `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/prepare-share-pdf`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          person_name: state.activePersonName || state.activePersonXref,
+          title,
+          content: fullCopyText,
+          html_content: htmlContent,
+        }),
+      }
+    );
+    if (res.use_browser_print || !res.ok) {
+      toast.textContent = t("toastPdfFallback");
+      if (!frame.classList.contains("hidden") && frame.contentWindow) {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      } else {
+        window.print();
+      }
+      return;
+    }
+    const resp = await fetch(res.download_url);
+    const blob = await resp.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = res.filename || "report.pdf";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 500);
+    toast.textContent = t("toastSaved", { name: res.filename });
+  } catch (err) {
+    toast.textContent = err.message || String(err);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+$("btnShareWhatsApp").addEventListener("click", () => prepareAndShareTxt("whatsapp"));
+$("btnShareTelegram").addEventListener("click", () => prepareAndShareTxt("telegram"));
+if ($("btnShareViber")) $("btnShareViber").addEventListener("click", () => prepareAndShareTxt("viber"));
+$("btnDownloadTxt").addEventListener("click", () => prepareAndShareTxt("download"));
+if ($("btnDownloadPdf")) $("btnDownloadPdf").addEventListener("click", downloadReportPdf);
+
+function closeInAppViewer() {
+  $("shareToastBar").classList.add("hidden");
+  $("reportViewer").classList.add("hidden");
+  $("reportViewerFrame").src = "about:blank";
+}
+
+document.querySelectorAll(".btn-back-home").forEach((btn) => {
+  btn.addEventListener("click", closeInAppViewer);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!$("reportViewer").classList.contains("hidden")) closeInAppViewer();
+    else closeModals();
+  }
+});
+
+/* ---------------- Modals & Settings ---------------- */
+
+window.closeModals = function () {
+  $("modalUpload").classList.add("hidden");
+  $("modalSettings").classList.add("hidden");
+  if ($("modalStandalonePerson")) $("modalStandalonePerson").classList.add("hidden");
+  if ($("modalAnchors")) $("modalAnchors").classList.add("hidden");
+  if ($("modalReimport")) $("modalReimport").classList.add("hidden");
+  if ($("modalPlaceCache")) $("modalPlaceCache").classList.add("hidden");
+  if ($("modalOcrViewer")) $("modalOcrViewer").classList.add("hidden");
+};
+
+$("btnOpenUpload").addEventListener("click", () => {
+  $("uploadTreeForm").reset();
+  $("modalUpload").classList.remove("hidden");
+});
+
+$("btnOpenSettings").addEventListener("click", async () => {
+  const data = await api("/api/config");
+  state.config = data.config;
+  state.presets = data.presets;
+  const sel = $("cfgPreset");
+  sel.innerHTML = Object.entries(state.presets)
+    .map(([k, v]) => `<option value="${esc(k)}">${esc(v.label)}</option>`)
+    .join("");
+  sel.value = state.presets[state.config.cli_preset] ? state.config.cli_preset : "custom";
+  $("cfgCommand").value = state.config.cli_command_template || "";
+  $("cfgSkillPath").value = state.config.skill_path || "";
+  $("cfgHideLiving").checked = Boolean(state.config.hide_living_in_agent);
+  $("cfgHasFS").checked = state.config.has_familysearch_account !== false;
+  $("cfgHasJG").checked = state.config.has_jewishgen_account !== false;
+  if ($("cfgHasMH")) $("cfgHasMH").checked = state.config.has_myheritage_account !== false;
+  populateSettingsExportSelect();
+  $("modalSettings").classList.remove("hidden");
+  loadBackupsList();
+});
+
+function populateSettingsExportSelect() {
+  const sel = $("cfgExportTreeSelect");
+  const btn = $("btnSettingsExportGed");
+  if (!sel || !btn) return;
+  if (!state.trees || !state.trees.length) {
+    sel.innerHTML = `<option value="">${esc(t("noTreesToExport"))}</option>`;
+    sel.disabled = true;
+    btn.disabled = true;
+    return;
+  }
+  sel.disabled = false;
+  btn.disabled = false;
+  sel.innerHTML = state.trees
+    .map((tr) => `<option value="${esc(tr.id)}">${esc(tr.name)} (${tr.person_count})</option>`)
+    .join("");
+  if (state.activeTreeId && state.trees.some((tr) => tr.id === state.activeTreeId)) {
+    sel.value = state.activeTreeId;
+  }
+}
+
+if ($("btnSettingsExportGed")) {
+  $("btnSettingsExportGed").addEventListener("click", () => {
+    const sel = $("cfgExportTreeSelect");
+    if (!sel || !sel.value) return;
+    const tr = (state.trees || []).find((x) => x.id === sel.value);
+    exportTreeGedcom(sel.value, tr ? tr.name : "tree");
+  });
+}
+
+$("cfgPreset").addEventListener("change", (e) => {
+  const preset = state.presets[e.target.value];
+  if (preset) $("cfgCommand").value = preset.template;
+});
+
+$("settingsForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await api("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      cli_preset: $("cfgPreset").value,
+      cli_command_template: $("cfgCommand").value,
+      skill_path: $("cfgSkillPath").value,
+      hide_living_in_agent: $("cfgHideLiving").checked,
+      has_familysearch_account: $("cfgHasFS").checked,
+      has_jewishgen_account: $("cfgHasJG").checked,
+      has_myheritage_account: $("cfgHasMH") ? $("cfgHasMH").checked : true,
+    }),
+  });
+  closeModals();
+});
+
+/* ---------------- Trees (Strictly Isolated) ---------------- */
+
+async function loadTrees() {
+  const data = await api("/api/trees");
+  state.trees = data.trees || [];
+  renderTreeList();
+  if (state.activeTreeId && !state.trees.some((tr) => tr.id === state.activeTreeId)) {
+    state.activeTreeId = null;
+    state.activePersonXref = null;
+  }
+  if (!state.activeTreeId && state.trees.length > 0) {
+    selectTree(state.trees[0].id);
+  } else if (state.trees.length === 0) {
+    $("activeTreeBanner").textContent = t("bannerNoTrees");
+    $("personList").innerHTML = "";
+    $("personWorkspace").classList.add("hidden");
+    $("emptyState").classList.remove("hidden");
+  }
+}
+
+function renderTreeList() {
+  const el = $("treeList");
+  if (!state.trees.length) {
+    el.innerHTML = `<div class="muted" style="padding:8px;">${esc(t("noTrees"))}</div>`;
+    return;
+  }
+  el.innerHTML = state.trees
+    .map((tr) => {
+      const active = tr.id === state.activeTreeId ? "active" : "";
+      return `
+        <div class="tree-item ${active}" data-tree-id="${esc(tr.id)}">
+          <div class="tree-item-title">🌳 ${esc(tr.name)}</div>
+          <div class="tree-item-meta">
+            ${esc(t("treeMetaPersons"))}: ${tr.person_count} · ${esc(t("treeMetaBricks"))}: ${tr.brick_wall_count} · ${esc(t("treeMetaLiving"))}: ${tr.living_count}
+          </div>
+          <div class="tree-item-actions">
+            <button class="btn btn-secondary btn-xs" title="${esc(t("btnReimportTitle"))}" onclick="event.stopPropagation(); openReimportModal('${esc(tr.id)}', '${esc(tr.name)}')">${esc(t("btnReimport"))}</button>
+            <button class="btn btn-secondary btn-xs" title="${esc(t("btnRenameTitle"))}" onclick="event.stopPropagation(); renameTreePrompt('${esc(tr.id)}', '${esc(tr.name)}')">${esc(t("btnRename"))}</button>
+            <button class="btn btn-danger btn-xs" title="${esc(t("btnDeleteTreeTitle"))}" onclick="event.stopPropagation(); deleteTreeConfirm('${esc(tr.id)}', '${esc(tr.name)}')">✕</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  el.querySelectorAll(".tree-item").forEach((node) => {
+    node.addEventListener("click", () => selectTree(node.dataset.treeId));
+  });
+}
+
+window.renameTreePrompt = async function (treeId, currentName) {
+  const name = prompt(t("promptRenameTree"), currentName);
+  if (!name || !name.trim()) return;
+  await api(`/api/trees/${treeId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: name.trim() }),
+  });
+  await loadTrees();
+  if (state.activeTreeId === treeId) updateTreeBanner();
+};
+
+window.deleteTreeConfirm = async function (treeId, name) {
+  if (!confirm(`${t("confirmDeleteTree")} («${name}»)`)) return;
+  await api(`/api/trees/${treeId}`, { method: "DELETE" });
+  await loadTrees();
+};
+
+window.exportTreeGedcom = async function (treeId, treeName) {
+  try {
+    const res = await fetch(`/api/trees/${encodeURIComponent(treeId)}/export-gedcom`);
+    if (!res.ok) throw new Error(t("exportGedErr"));
+    const blob = await res.blob();
+    const safeName = (treeName || "tree").replace(/[\\/:*?"<>|]+/g, "_").trim() || "tree";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${safeName}_RootTrace.ged`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 600);
+  } catch (err) {
+    alert(`${t("exportGedErr")}: ${err.message || err}`);
+  }
+};
+
+$("uploadTreeForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const file = $("uploadTreeFile").files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("name", $("uploadTreeName").value.trim());
+  const data = await api("/api/trees", { method: "POST", body: fd });
+  closeModals();
+  state.activeTreeId = data.tree.id;
+  await loadTrees();
+  selectTree(data.tree.id);
+});
+
+function updateTreeBanner() {
+  const tr = state.trees.find((x) => x.id === state.activeTreeId);
+  $("activeTreeBanner").textContent = tr
+    ? `${t("bannerTreePrefix")}${tr.name}`
+    : t("bannerSelectTree");
+}
+
+async function selectTree(treeId) {
+  state.activeTreeId = treeId;
+  state.activePersonXref = null;
+  stopPolling();
+  renderTreeList();
+  renderStandaloneList();
+  updateTreeBanner();
+  if ($("btnOpenAnchors")) $("btnOpenAnchors").classList.remove("hidden");
+  $("personSearch").disabled = false;
+  $("personFilter").disabled = false;
+  $("chkIncludeLiving").disabled = false;
+  $("personWorkspace").classList.add("hidden");
+  $("emptyState").classList.remove("hidden");
+  await loadPersons();
+}
+
+/* ---------------- Persons List (Scoped to Active Tree) ---------------- */
+
+let searchDebounce = null;
+$("personSearch").addEventListener("input", () => {
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(loadPersons, 220);
+});
+$("personFilter").addEventListener("change", loadPersons);
+$("chkIncludeLiving").addEventListener("change", loadPersons);
+
+function formatPersonNameWithBiggerSurname(p) {
+  const full = String(p.full_name || "");
+  const surnames = [];
+  for (const raw of [p.surname, p.maiden_surname]) {
+    const clean = String(raw || "").trim();
+    if (clean && !surnames.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      surnames.push(clean);
+    }
+  }
+  if (!surnames.length) return esc(full);
+  // Sort longest first so compound surnames match before substrings
+  surnames.sort((a, b) => b.length - a.length);
+  let html = esc(full);
+  for (const s of surnames) {
+    const safeS = esc(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(?<![\p{L}\p{N}_])(${safeS})(?![\p{L}\p{N}_])`, "giu");
+    html = html.replace(re, '<span class="person-surname">$1</span>');
+  }
+  return html;
+}
+
+function renderStandaloneMiddleColumn() {
+  $("personSearch").disabled = true;
+  $("personSearch").value = "";
+  $("personFilter").disabled = true;
+  $("chkIncludeLiving").disabled = true;
+  const items = state.standalonePersons || [];
+  $("personListStats").textContent = `${t("statsStandalone")}${items.length}`;
+  const el = $("personList");
+  if (!items.length) {
+    el.innerHTML = `<div class="muted" style="padding:10px;">${esc(t("standaloneEmptyHint"))}</div>`;
+    return;
+  }
+  el.innerHTML = items
+    .map((p) => {
+      const active = p.xref === state.activePersonXref ? "active" : "";
+      const years = `${p.birth_year || "?"} – ${p.death_year || "?"}`;
+      const plc = p.birth_place || p.residence_place || t("noPlace");
+      return `
+        <div class="person-row ${active}" data-standalone-xref="${esc(p.xref)}">
+          <div class="person-row-top">
+            <div class="person-name">${formatPersonNameWithBiggerSurname(p)}</div>
+            <span class="badge badge-standalone">${esc(t("tagStandalone"))}</span>
+          </div>
+          <div class="person-meta">${esc(years)} · ${esc(plc)}</div>
+          <div class="person-badges">
+            ${p.has_report ? `<span class="badge badge-done">${esc(t("badgeResearched"))}</span>` : ""}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+  el.querySelectorAll(".person-row[data-standalone-xref]").forEach((node) => {
+    node.addEventListener("click", () => selectStandalonePerson(node.dataset.standaloneXref));
+  });
+}
+
+async function loadPersons() {
+  if (!state.activeTreeId) return;
+  if (state.activeTreeId === "_standalone") {
+    renderStandaloneMiddleColumn();
+    return;
+  }
+  const params = new URLSearchParams({
+    q: $("personSearch").value.trim(),
+    filter: $("personFilter").value,
+    include_living: $("chkIncludeLiving").checked ? "true" : "false",
+    limit: "200",
+  });
+  const data = await api(`/api/trees/${state.activeTreeId}/persons?${params}`);
+  $("personListStats").textContent = `${t("statsFound")}${data.total}`;
+  const el = $("personList");
+  if (!data.items.length) {
+    el.innerHTML = `<div class="muted" style="padding:10px;">${esc(t("noPersonsFilter"))}</div>`;
+    return;
+  }
+  el.innerHTML = data.items
+    .map((p) => {
+      const active = p.xref === state.activePersonXref ? "active" : "";
+      const years = `${p.birth_year || "?"} – ${p.death_year || (p.is_living ? t("livingShort") : "?")}`;
+      const isBrick = Boolean(p.is_brick_wall);
+      const directBadge = p.direct_line
+        ? `<span class="direct-badge direct-badge-${esc(p.direct_line)}" title="${esc(p.direct_tooltip || "")}">${esc(p.direct_label || t("lblDirectDefault"))}</span>`
+        : "";
+      return `
+        <div class="person-row ${active}" data-xref="${esc(p.xref)}">
+          <div class="person-row-main">
+            <div class="person-row-name">${formatPersonNameWithBiggerSurname(p)}</div>
+            <div class="person-row-sub">${esc(years)} · ${esc(p.birth_place || t("placeBirthUnknown"))}</div>
+            <div>
+              ${p.is_researched ? `<span class="pill-mini pill-ok">${esc(t("pillResearched"))}</span>` : ""}
+              ${isBrick ? `<span class="pill-mini pill-warn">${esc(t("pillBrick"))}</span>` : ""}
+              ${p.artifact_count > 0 ? `<span class="pill-mini pill-ok">${esc(t("pillArtifacts"))}${p.artifact_count}</span>` : ""}
+              ${p.search_count > 0 ? `<span class="pill-mini">${esc(t("pillChecks"))}${p.search_count}</span>` : ""}
+              ${p.todo_open_count > 0 ? `<span class="pill-mini pill-ok">${esc(t("pillTodoOpen"))}${p.todo_open_count}</span>` : ""}
+            </div>
+          </div>
+          ${directBadge}
+        </div>
+      `;
+    })
+    .join("");
+
+  el.querySelectorAll(".person-row").forEach((node) => {
+    node.addEventListener("click", () => selectPerson(node.dataset.xref));
+  });
+}
+
+/* ---------------- Ancestor Lineage Preview ---------------- */
+
+let lineageDebounce = null;
+
+function getScopePayload() {
+  const mode = $("agentScopeMode").value;
+  return {
+    scope_mode: mode,
+    generations: mode === "lineage" ? parseInt($("lineageGenerations").value, 10) || 1 : 0,
+    surname_filter: mode === "lineage" ? $("lineageSurname").value.trim() : "",
+  };
+}
+
+async function loadLineagePreview() {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  if ($("agentScopeMode").value !== "lineage") return;
+  const gen = parseInt($("lineageGenerations").value, 10) || 1;
+  const surn = $("lineageSurname").value.trim();
+  const params = new URLSearchParams({
+    generations: String(gen),
+    surname_filter: surn,
+  });
+  try {
+    const data = await api(
+      `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/lineage?${params}`
+    );
+    const items = data.items || [];
+    const el = $("lineagePreview");
+    if (!items.length) {
+      el.innerHTML = `<span class="muted">${esc(t("lineageEmpty"))}</span>`;
+      return;
+    }
+    const header = `<span class="muted">${esc(t("lineageHeader"))} (${items.length}):</span>`;
+    const chips = items
+      .map((it) => {
+        const yrs = `${it.birth_year || "?"}–${it.death_year || "?"}`;
+        const genLabel = it.generation === 0 ? "0" : `+${it.generation}`;
+        return `<span class="lineage-chip" title="${esc(it.relation_label)} · ${esc(it.birth_place || t("placeUnknown"))}" onclick="selectPerson('${esc(it.xref)}')">
+          <span class="lineage-gen-tag">${genLabel}</span>
+          <span>${esc(it.full_name)}</span>
+          <span class="muted">(${esc(yrs)})</span>
+        </span>`;
+      })
+      .join("");
+    el.innerHTML = header + chips;
+  } catch (_) {
+    $("lineagePreview").innerHTML = `<span class="muted">${esc(t("lineageErr"))}</span>`;
+  }
+}
+
+$("agentScopeMode").addEventListener("change", () => {
+  const isLineage = $("agentScopeMode").value === "lineage";
+  $("lineageControls").classList.toggle("hidden", !isLineage);
+  if (isLineage) loadLineagePreview();
+});
+$("lineageGenerations").addEventListener("change", loadLineagePreview);
+$("lineageSurname").addEventListener("input", () => {
+  clearTimeout(lineageDebounce);
+  lineageDebounce = setTimeout(loadLineagePreview, 250);
+});
+
+/* ---------------- Saved Report Box (Inside Family Card) & Case Files ---------------- */
+
+function renderFamilyReportBox(files, summary, isRunning = false) {
+  const btn = $("btnOpenSavedReport");
+  const refreshBtn = $("btnRefreshData");
+  const hasHtml = (files || []).some((f) => f.rel_path.toLowerCase() === "report.html");
+  const hasMd = (files || []).some((f) => f.rel_path.toLowerCase() === "final-report.md");
+  const reqCount = (files || []).filter((f) => f.rel_path.toLowerCase().startsWith("requests/")).length;
+  const isResearched = Boolean(hasHtml || hasMd || (summary && summary.is_researched));
+
+  if (isRunning) {
+    btn.disabled = true;
+    $("reportHeroTitle").textContent = t("reportHeroTitleDefault");
+    $("reportHeroMeta").textContent = t("reportHeroMetaRunning");
+    refreshBtn.classList.add("hidden");
+    btn.onclick = null;
+    return;
+  }
+
+  if (!isResearched) {
+    btn.disabled = true;
+    $("reportHeroTitle").textContent = t("reportHeroTitleDefault");
+    $("reportHeroMeta").textContent = t("reportHeroMetaWait");
+    refreshBtn.classList.add("hidden");
+    btn.onclick = null;
+    return;
+  }
+
+  btn.disabled = false;
+  refreshBtn.classList.remove("hidden");
+  const primaryRel = hasHtml ? "report.html" : hasMd ? "final-report.md" : "";
+  const primaryIsHtml = hasHtml || !hasMd;
+  const checkedStr = summary && summary.last_checked_at ? `${t("reportChecked")}${fmtNiceDate(summary.last_checked_at)}` : t("reportHeroMetaSaved");
+  const metaParts = [checkedStr];
+  if (reqCount > 0) metaParts.push(`${t("reportDrafts")}${reqCount}`);
+
+  $("reportHeroTitle").textContent = hasHtml || hasMd ? t("reportHeroTitleOpen") : t("reportHeroTitleSummary");
+  $("reportHeroMeta").textContent = metaParts.join(" · ");
+
+  btn.onclick = () => {
+    const base = `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}`;
+    const targetUrl = primaryRel ? `${base}/files/${primaryRel}` : `${base}/report.html`;
+    openInAppViewer(targetUrl, `${t("reportTitlePrefix")}${state.activePersonName}`, primaryIsHtml);
+  };
+}
+
+function prettyFileLabel(relPath) {
+  const low = relPath.toLowerCase();
+  if (low === "final-report.md") return t("textReport");
+  if (low.startsWith("requests/")) {
+    const clean = relPath.replace(/^requests\//i, "").replace(/\.(md|txt|html)$/i, "").replace(/[_-]+/g, " ");
+    return `${t("letterPrefix")}${clean}`;
+  }
+  return relPath.replace(/\.(md|txt|html)$/i, "");
+}
+
+function fileIcon(relPath) {
+  const low = relPath.toLowerCase();
+  if (low === "report.html" || low === "final-report.md") return "📄";
+  if (low.startsWith("requests/")) return "✉️";
+  if (low.startsWith("uploads/")) return "📎";
+  if (low.startsWith("sources/")) return "🔎";
+  return "📁";
+}
+
+function renderCaseFiles(files) {
+  state.currentCaseFiles = files || [];
+  const pXref = state.activePersonXref;
+  const showService = $("chkShowServiceFiles").checked;
+  const serviceCount = state.currentCaseFiles.filter((f) => f.is_service).length;
+  $("serviceFilesLabel").textContent = `${t("chkServiceFiles")} (${serviceCount})`;
+
+  // 1. Dedicated section: Archive letter drafts (requests/*) styled like Quick Search buttons
+  const letterFiles = state.currentCaseFiles.filter(
+    (f) => !f.is_service && f.rel_path.toLowerCase().startsWith("requests/")
+  );
+  const lettersBox = $("lettersSectionBox");
+  const lettersEl = $("caseLettersList");
+  if (letterFiles.length) {
+    lettersBox.classList.remove("hidden");
+    lettersEl.innerHTML = letterFiles
+      .map((f) => {
+        const title = f.display_title || prettyFileLabel(f.rel_path).replace(/^(Письмо|Лист|Letter):\s*/i, "");
+        return `<button type="button" class="letter-link-btn" data-rel="${esc(f.rel_path)}" data-title="${esc(title)}">✉️ ${esc(title)}</button>`;
+      })
+      .join("");
+    lettersEl.querySelectorAll(".letter-link-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rel = btn.dataset.rel;
+        const title = btn.dataset.title || prettyFileLabel(rel);
+        const url = `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(pXref)}/files/${rel}`;
+        const isHtml = /\.html?$/i.test(rel);
+        openInAppViewer(url, title, isHtml, true);
+      });
+    });
+  } else {
+    lettersBox.classList.add("hidden");
+    lettersEl.innerHTML = "";
+  }
+
+  // 2. Remaining materials (excluding report.html and requests/ unless service files are shown)
+  const visible = state.currentCaseFiles.filter((f) => {
+    if (!showService && f.is_service) return false;
+    if (!showService && f.rel_path.toLowerCase() === "report.html") return false;
+    if (!showService && f.rel_path.toLowerCase().startsWith("requests/")) return false;
+    return true;
+  });
+
+  const el = $("caseFilesList");
+  if (!visible.length) {
+    el.innerHTML = `<span class="muted">${esc(t("noCaseFiles"))}${serviceCount ? esc(t("serviceHiddenNote")) : ""}.</span>`;
+    return;
+  }
+
+  el.innerHTML = visible
+    .map((f) => {
+      const cls = f.is_service ? "case-file-link service-file" : "case-file-link";
+      const label = f.is_service ? f.rel_path : (f.display_title || prettyFileLabel(f.rel_path));
+      return `<button type="button" class="${cls}" data-rel="${esc(f.rel_path)}" data-title="${esc(label)}">${fileIcon(f.rel_path)} ${esc(label)}</button>`;
+    })
+    .join("");
+
+  el.querySelectorAll(".case-file-link").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rel = btn.dataset.rel;
+      const title = btn.dataset.title || prettyFileLabel(rel);
+      const url = `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(pXref)}/files/${rel}`;
+      const isHtml = /\.html?$/i.test(rel);
+      const isImgOrPdf = /\.(png|jpe?g|webp|gif|pdf)$/i.test(rel);
+      const isLetter = rel.toLowerCase().startsWith("requests/");
+      if (isImgOrPdf) {
+        window.open(url, "_blank");
+      } else {
+        openInAppViewer(url, `${title} — ${state.activePersonName}`, isHtml, isLetter);
+      }
+    });
+  });
+}
+
+$("chkShowServiceFiles").addEventListener("change", () => {
+  renderCaseFiles(state.currentCaseFiles);
+});
+
+/* ---------------- Person Detail Workspace ---------------- */
+
+function resetTerminalView() {
+  stopPolling();
+  state.activeRunId = null;
+  $("liveProgressBar").classList.add("hidden");
+  $("agentTerminal").textContent = t("termReady");
+  $("agentRunIdLabel").textContent = "";
+  $("btnStopAgent").classList.add("hidden");
+  $("btnRunAgent").disabled = false;
+  $("btnQuickTest").disabled = false;
+  if ($("btnRefreshData")) $("btnRefreshData").disabled = false;
+  if ($("runHistorySelect")) $("runHistorySelect").value = "";
+}
+
+function populateRunHistory(runs) {
+  state.currentAgentRuns = runs || [];
+  const sel = $("runHistorySelect");
+  if (!state.currentAgentRuns.length) {
+    sel.classList.add("hidden");
+    sel.innerHTML = "";
+    return;
+  }
+  const statusShort = {
+    running: t("runShortRunning"),
+    completed: t("runShortCompleted"),
+    failed: t("runShortFailed"),
+    stopped: t("runShortStopped"),
+  };
+  sel.classList.remove("hidden");
+  sel.innerHTML =
+    `<option value="">${esc(t("cleanLogOpt"))} (${state.currentAgentRuns.length} ${esc(t("pastRuns"))}) —</option>` +
+    state.currentAgentRuns
+      .map((r) => {
+        const ts = (r.started_at || "").replace("T", " ").slice(0, 16);
+        const st = statusShort[r.status] || r.status;
+        return `<option value="${esc(r.id)}">${esc(ts)} · ${esc(st)}</option>`;
+      })
+      .join("");
+}
+
+$("runHistorySelect").addEventListener("change", (e) => {
+  const runId = e.target.value;
+  if (!runId) {
+    resetTerminalView();
+  } else {
+    pollRunOnce(runId);
+  }
+});
+
+$("btnClearLog").addEventListener("click", () => {
+  resetTerminalView();
+});
+
+$("btnOpenGedcomSummary").addEventListener("click", () => {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  const url = `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/report.html`;
+  openInAppViewer(url, `${t("gedcomCardPrefix")}${state.activePersonName}`, true);
+});
+
+async function selectPerson(xref) {
+  if (!state.activeTreeId) return;
+  state.activePersonXref = xref;
+  stopPolling();
+  document.querySelectorAll(".person-row").forEach((n) => {
+    n.classList.toggle("active", n.dataset.xref === xref);
+  });
+
+  const data = await api(`/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(xref)}`);
+  renderPersonWorkspace(data);
+}
+
+
+async function refreshActivePersonDataSilent() {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  try {
+    const termText = $("agentTerminal") ? $("agentTerminal").textContent : "";
+    const progressHidden = $("liveProgressBar") ? $("liveProgressBar").classList.contains("hidden") : true;
+    const activeRunLabel = $("agentRunIdLabel") ? $("agentRunIdLabel").textContent : "";
+    const data = await api(`/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}`);
+    renderPersonWorkspace(data, { keepTerminal: true });
+    if ($("agentTerminal") && termText) $("agentTerminal").textContent = termText;
+    if ($("liveProgressBar") && !progressHidden) $("liveProgressBar").classList.remove("hidden");
+    if ($("agentRunIdLabel") && activeRunLabel) $("agentRunIdLabel").textContent = activeRunLabel;
+  } catch (_) {}
+}
+
+function renderPersonWorkspace(d, opts = {}) {
+  const p = d.person;
+  state.activePersonName = p.full_name || p.xref;
+  state.currentCaseSummary = d.case_summary || {};
+  $("emptyState").classList.add("hidden");
+  $("personWorkspace").classList.remove("hidden");
+
+  state.currentPersonDetail = d;
+  state.currentQuickLinks = d.quick_links || [];
+  state.showAllDbs = false;
+
+  $("btnEditStandalone").classList.toggle("hidden", !d.is_standalone);
+  $("btnOpenGedcomSummary").textContent = d.is_standalone ? t("btnSummaryCard") : t("btnGedcomCard");
+
+  $("pFullName").textContent = p.full_name;
+  $("pXref").textContent = d.is_standalone ? t("tagStandalone") : p.xref;
+  $("pLivingTag").classList.toggle("hidden", !p.is_living);
+  const dateBits = [
+    `${t("lblBirth")}: ${fmtGedcomDate(p.birth_date)} (${p.birth_place || t("placeUnknown")})`,
+    p.residence_place ? `${t("lblResidence")}: ${p.residence_place}` : "",
+    p.marriage_date ? `${t("lblMarriage")}: ${fmtGedcomDate(p.marriage_date)}` : "",
+    `${t("lblDeath")}: ${fmtGedcomDate(p.death_date)} (${p.death_place || "—"})`,
+  ].filter(Boolean);
+  $("pDates").textContent = dateBits.join(" · ");
+
+  $("pBrickFlags").innerHTML = (d.brick_wall_flags || [])
+    .map((f) => `<span class="pill-mini pill-warn">${esc(f)}</span>`)
+    .join("");
+
+  const famLines = [];
+  if (d.is_standalone) {
+    if (p.residence_place) famLines.push(`<div><span class="muted">${esc(t("lblResidence"))}:</span> ${esc(p.residence_place)}</div>`);
+    if (p.marriage_date || p.spouse_name) {
+      famLines.push(`<div><span class="muted">${esc(t("lblMarriageSpouse"))}:</span> ${esc(p.spouse_name || "—")}${p.marriage_date ? ` (${esc(p.marriage_date)})` : ""}</div>`);
+    }
+    if (p.religion_ethnicity) famLines.push(`<div><span class="muted">${esc(t("lblReligion"))}:</span> ${esc(p.religion_ethnicity)}</div>`);
+    if (!famLines.length) famLines.push(`<div class="muted">${esc(t("standaloneInfo"))}</div>`);
+  } else {
+    const mkLink = (rel, role) => {
+      if (!rel) return `<div><span class="muted">${role}:</span> ${esc(t("unknown"))}</div>`;
+      return `<div><span class="muted">${role}:</span> <span class="rel-link" onclick="selectPerson('${esc(rel.xref)}')">${esc(rel.full_name)}</span> (${esc(rel.birth_year || "?")})</div>`;
+    };
+    famLines.push(mkLink(d.father, t("lblFather")));
+    famLines.push(mkLink(d.mother, t("lblMother")));
+    if (d.spouses.length) d.spouses.forEach((s) => famLines.push(mkLink(s, t("lblSpouse"))));
+    if (d.children.length) {
+      const chHtml = d.children
+        .map((c) => `<span class="rel-link" onclick="selectPerson('${esc(c.xref)}')">${esc(c.full_name)}</span> (${esc(c.birth_year || "?")})`)
+        .join(", ");
+      famLines.push(`<div><span class="muted">${esc(t("lblChildren"))}:</span> ${chHtml}</div>`);
+    }
+  }
+  $("pFamilyLinks").innerHTML = famLines.join("");
+
+  // Geo-routing badges
+  const geoLabels = (d.geo && d.geo.labels) || [];
+  const geoBox = $("pGeoBadges");
+  if (geoLabels.length) {
+    geoBox.classList.remove("hidden");
+    geoBox.innerHTML = geoLabels.map((lbl) => `<span class="geo-badge">🌍 ${esc(lbl)}</span>`).join("");
+  } else {
+    geoBox.classList.add("hidden");
+    geoBox.innerHTML = "";
+  }
+
+  // Cyrillic + Latin/Polish clickable copy chips
+  const cyrVars = d.name_variants || [];
+  $("pVariants").innerHTML = cyrVars.length
+    ? `<span class="chip-row-label">${esc(t("lblCyrillic"))}</span>` + cyrVars.map((v) => `<span class="chip chip-copy" title="${esc(t("copyChipTitle"))}" onclick="copyChipText(this, '${esc(v)}')">${esc(v)}</span>`).join("")
+    : "";
+
+  const latVars = d.latin_variants || [];
+  const latBox = $("pLatinVariants");
+  if (latVars.length) {
+    latBox.classList.remove("hidden");
+    latBox.innerHTML =
+      `<span class="chip-row-label">${esc(t("lblLatin"))}</span>` +
+      latVars.map((v) => `<span class="chip chip-copy chip-latin" title="${esc(t("copyChipTitle"))}" onclick="copyChipText(this, '${esc(v)}')">${esc(v)}</span>`).join("");
+  } else {
+    latBox.classList.add("hidden");
+    latBox.innerHTML = "";
+  }
+
+  renderQuickLinks();
+
+  if (p.notes && p.notes.trim()) {
+    $("pNotesBox").classList.remove("hidden");
+    $("pNotesText").textContent = p.notes;
+  } else {
+    $("pNotesBox").classList.add("hidden");
+  }
+
+  // GEDCOM attached media (OBJE)
+  const gedMedia = (p.media || []).filter((m) => m && m.file);
+  const gmBox = $("gedcomMediaBox");
+  if (gmBox) {
+    if (gedMedia.length) {
+      gmBox.classList.remove("hidden");
+      $("cntGedcomMedia").textContent = gedMedia.length;
+      const artifactBySource = new Map();
+      (d.artifacts || []).forEach((a) => {
+        if (a.source_url) artifactBySource.set(a.source_url, a);
+      });
+      $("gedcomMediaList").innerHTML = gedMedia
+        .map((m, idx) => {
+          const isHttp = /^https?:\/\//i.test(m.file || "");
+          const linkedArt = artifactBySource.get(m.file) || null;
+          const badge = m.is_primary === "1"
+            ? `<span class="pill-mini">${esc(t("gedMediaPrimary"))}</span>`
+            : m.event
+              ? `<span class="pill-mini pill-ok">${esc(t("gedMediaEvent"))}${esc(m.event)}</span>`
+              : `<span class="pill-mini">${esc(t("gedMediaGeneric"))}</span>`;
+          const title = m.title || (m.file.split(/[\\/]/).pop() || `Media #${idx + 1}`).slice(0, 60);
+          const thumbClick = linkedArt ? `onclick="openOcrViewer('${esc(linkedArt.id)}')" title="${esc(t("ocrClickHint"))}"` : "";
+          const thumbCls = linkedArt ? "gedcom-media-thumb gedcom-media-thumb-clickable" : "gedcom-media-thumb";
+          return `
+            <div class="gedcom-media-card">
+              ${isHttp ? `<img class="${thumbCls}" src="${esc(m.file)}" alt="preview" ${thumbClick} onerror="this.style.display='none'">` : ""}
+              <div class="gedcom-media-info">
+                <div><strong>${esc(title)}</strong> ${badge}</div>
+                <div class="gedcom-media-actions">
+                  ${linkedArt
+                    ? `<span class="pill-mini pill-ok">${esc(t("gedMediaInArt"))}</span>
+                       <button type="button" class="btn btn-accent-outline btn-xs" onclick="openOcrViewer('${esc(linkedArt.id)}')">${esc(t("btnInspectShort"))}</button>`
+                    : `<button type="button" class="btn btn-secondary btn-xs" onclick="importGedcomMedia(${idx}, false)">${esc(t("btnGedImport"))}</button>
+                       <button type="button" class="btn btn-primary btn-xs" onclick="importGedcomMedia(${idx}, true)">${esc(t("btnGedImportOcr"))}</button>`}
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    } else {
+      gmBox.classList.add("hidden");
+      $("gedcomMediaList").innerHTML = "";
+    }
+  }
+
+  $("cntArtifacts").textContent = d.artifacts.length;
+  $("artifactsList").innerHTML = d.artifacts.length
+    ? d.artifacts
+        .map((a) => {
+          const isImg = a.file_rel_path && /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.file_rel_path);
+          const canOcr = a.file_rel_path && /\.(png|jpe?g|webp|gif|bmp|tiff?|pdf)$/i.test(a.file_rel_path);
+          const fileUrl = a.file_rel_path
+            ? `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(p.xref)}/files/${a.file_rel_path}`
+            : "";
+          const ocrBlock = a.ocr_text
+            ? `<details class="ocr-details"><summary>${esc(t("ocrSummary"))} (${a.ocr_text.length} ${esc(t("ocrChars"))})</summary><pre class="ocr-pre">${esc(a.ocr_text)}</pre></details>`
+            : "";
+          return `
+            <div class="artifact-card">
+              <div style="flex:1;min-width:0;">
+                <div><strong>${esc(a.title)}</strong> <span class="pill-mini">${esc(a.artifact_type)}</span> <span class="pill-mini pill-ok">${esc(a.status)}</span> ${a.ocr_text ? `<span class="pill-mini pill-log-found">${esc(t("pillOcrDone"))}</span>` : ""}</div>
+                <div class="muted" style="margin-top:4px;">${esc(a.notes || "")}</div>
+                <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  ${a.source_url ? `<a href="${esc(a.source_url)}" target="_blank" style="color:var(--accent);font-size:12px;">${esc(t("openLink"))}</a>` : ""}
+                  ${fileUrl ? `<a href="${esc(fileUrl)}" target="_blank" style="color:var(--accent);font-size:12px;">${esc(t("openFile"))}</a>` : ""}
+                  ${canOcr ? `<button type="button" class="btn btn-primary btn-xs" onclick="openOcrViewer('${esc(a.id)}')">${esc(t("btnViewOcr"))}</button>` : ""}
+                  ${canOcr ? `<button type="button" class="btn btn-accent-outline btn-xs" onclick="runArtifactOcr('${esc(a.id)}')">${esc(a.ocr_text ? t("btnRerunOcr") : t("btnRunOcr"))}</button>` : ""}
+                </div>
+                ${ocrBlock}
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+                ${isImg ? `<img src="${esc(fileUrl)}" class="artifact-thumb artifact-thumb-clickable" alt="preview" title="${esc(t("ocrClickHint"))}" onclick="openOcrViewer('${esc(a.id)}')">` : ""}
+                <button class="btn btn-danger btn-xs" title="${esc(t("btnDeleteArtifactTitle"))}" onclick="deleteArtifactItem('${esc(a.id)}')">✕</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="muted">${esc(t("noArtifacts"))}</div>`;
+
+  // Place Cache hints banner
+  const mpBox = $("pPlaceCacheBox");
+  const matchedPlaces = d.matched_places || [];
+  if (mpBox) {
+    if (matchedPlaces.length) {
+      mpBox.classList.remove("hidden");
+      mpBox.innerHTML = matchedPlaces
+        .map((mp) => {
+          const bits = [];
+          if (mp.parish) bits.push(`${esc(t("lblParishShort"))}<strong>${esc(mp.parish)}</strong>`);
+          if (mp.uezd_region) bits.push(esc(mp.uezd_region));
+          if (mp.archive_name) bits.push(`${esc(t("lblArchiveShort"))}<strong>${esc(mp.archive_name)}</strong>`);
+          if (mp.fund_hint) bits.push(`${esc(t("lblFundsShort"))}${esc(mp.fund_hint)}`);
+          if (mp.archive_email) bits.push(`✉ ${esc(mp.archive_email)}`);
+          if (mp.archive_url) bits.push(`<a href="${esc(mp.archive_url)}" target="_blank" rel="noopener">${esc(t("lblCatalogLink"))}</a>`);
+          return `<div class="place-cache-row"><span>🏛 <strong>${esc(mp.place_label)}</strong> → ${bits.join(" · ") || esc(t("savedInDir"))}</span></div>`;
+        })
+        .join("");
+    } else {
+      mpBox.classList.add("hidden");
+      mpBox.innerHTML = "";
+    }
+  }
+
+  // Tree Checklist ("Что внести в древо")
+  renderTreeTodos(d.tree_todos || []);
+
+  // Enhanced Search Logs with color-coded outcomes and clickable links
+  const outcomeLabels = {
+    found: { text: t("outFound"), cls: "pill-log-found" },
+    partial: { text: t("outPartial"), cls: "pill-log-partial" },
+    not_found: { text: t("outNotFound"), cls: "" },
+    blocked: { text: t("outBlocked"), cls: "pill-log-blocked" },
+    sent_request: { text: t("outSent"), cls: "pill-log-partial" },
+  };
+  $("cntLogs").textContent = d.search_logs.length;
+  $("searchLogsList").innerHTML = d.search_logs.length
+    ? d.search_logs
+        .map((s) => {
+          const om = outcomeLabels[s.outcome] || { text: s.outcome, cls: "" };
+          const linkHtml = s.source_url
+            ? ` <a href="${esc(s.source_url)}" target="_blank" rel="noopener" style="color:var(--accent);font-size:12px;">${esc(t("sourceLink"))}</a>`
+            : "";
+          return `
+          <div class="log-card">
+            <div>
+              <strong>${esc(s.source_name)}</strong> <span class="pill-mini ${om.cls}">${esc(om.text)}</span>${linkHtml}
+              <div class="muted">${esc(s.query_text || "")} ${s.notes ? "· " + esc(s.notes) : ""}</div>
+            </div>
+            <div class="muted">${esc(fmtNiceDate(s.checked_at) || s.checked_at)}</div>
+          </div>`;
+        })
+        .join("")
+    : `<div class="muted">${esc(t("noLogs"))}</div>`;
+
+  const activeRunning = (d.agent_runs || []).find((r) => r.status === "running");
+  renderFamilyReportBox(d.case_files, d.case_summary, Boolean(activeRunning));
+  renderCaseFiles(d.case_files);
+  populateRunHistory(d.agent_runs);
+
+  if ($("agentScopeMode").value === "lineage") {
+    loadLineagePreview();
+  }
+  if (activeRunning) {
+    $("runHistorySelect").value = activeRunning.id;
+    startPolling(activeRunning.id);
+  } else if (!opts.keepTerminal) {
+    resetTerminalView();
+  }
+}
+
+window.selectPerson = selectPerson;
+
+/* ---------------- Tabs ---------------- */
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    $(`tab-${btn.dataset.tab}`).classList.add("active");
+  });
+});
+
+/* ---------------- CLI Agent Runner & Live Visualization ---------------- */
+
+function stopPolling() {
+  if (state.runPollTimer) {
+    clearInterval(state.runPollTimer);
+    state.runPollTimer = null;
+  }
+  if (state.elapsedTimer) {
+    clearInterval(state.elapsedTimer);
+    state.elapsedTimer = null;
+  }
+}
+
+function updateProgressUI(run, logMtime, logBytes) {
+  const bar = $("liveProgressBar");
+  bar.classList.remove("hidden", "done", "error", "stopped");
+  const spinner = $("progressSpinner");
+
+  const statusMap = {
+    running: t("statusRunning"),
+    completed: t("statusCompleted"),
+    failed: t("statusFailed"),
+    stopped: t("statusStopped"),
+  };
+  $("agentStatusBadge").textContent = statusMap[run.status] || run.status;
+
+  if (run.status === "running") {
+    spinner.classList.remove("hidden");
+  } else {
+    spinner.classList.add("hidden");
+    if (run.status === "completed") bar.classList.add("done");
+    else if (run.status === "failed") bar.classList.add("error");
+    else bar.classList.add("stopped");
+  }
+
+  const startMs = Date.parse(run.started_at);
+  state.runStartedAtMs = isNaN(startMs) ? Date.now() : startMs;
+  const endMs = run.finished_at ? Date.parse(run.finished_at) : Date.now();
+  $("agentElapsed").textContent = fmtDuration((endMs - state.runStartedAtMs) / 1000);
+
+  if (logMtime) {
+    const mtimeMs = Date.parse(logMtime);
+    const agoSec = isNaN(mtimeMs) ? 0 : Math.max(0, Math.floor((Date.now() - mtimeMs) / 1000));
+    $("agentActivity").textContent =
+      run.status === "running"
+        ? t("updatedAgo", { sec: agoSec })
+        : `${t("finishedAt")}${fmtNiceDate(run.finished_at || logMtime)}`;
+  }
+  $("agentBytes").textContent = t("logSize", { kb: (logBytes / 1024).toFixed(1) });
+}
+
+async function pollRunOnce(runId) {
+  if (!state.activeTreeId) return;
+  try {
+    const data = await api(`/api/trees/${state.activeTreeId}/runs/${runId}`);
+    state.activeRunId = runId;
+    $("agentRunIdLabel").textContent = runId;
+    const term = $("agentTerminal");
+    const wasAtBottom = term.scrollHeight - term.scrollTop - term.clientHeight < 40;
+    term.textContent = data.log || "";
+    if (wasAtBottom) term.scrollTop = term.scrollHeight;
+
+    updateProgressUI(data.run, data.log_mtime, data.log_bytes || 0);
+    const running = data.run.status === "running";
+    if (data.case_files) {
+      renderCaseFiles(data.case_files);
+      renderFamilyReportBox(
+        data.case_files,
+        {
+          ...state.currentCaseSummary,
+          last_checked_at: data.run.finished_at || data.log_mtime,
+        },
+        running
+      );
+    }
+    $("btnStopAgent").classList.toggle("hidden", !running);
+    $("btnRunAgent").disabled = running;
+    $("btnQuickTest").disabled = running;
+    if ($("btnRefreshData")) $("btnRefreshData").disabled = running;
+    if (!running) {
+      stopPolling();
+      if (state.activeTreeId === "_standalone") {
+        loadStandalonePersons();
+      } else {
+        loadPersons();
+      }
+      refreshActivePersonDataSilent();
+    }
+  } catch (_) {
+    stopPolling();
+  }
+}
+
+function startPolling(runId) {
+  stopPolling();
+  state.activeRunId = runId;
+  pollRunOnce(runId);
+  state.runPollTimer = setInterval(() => pollRunOnce(runId), 1500);
+  state.elapsedTimer = setInterval(() => {
+    if (state.runStartedAtMs) {
+      $("agentElapsed").textContent = fmtDuration((Date.now() - state.runStartedAtMs) / 1000);
+    }
+  }, 1000);
+}
+
+async function triggerRun(quickTest, refreshMode = false) {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  const scope = getScopePayload();
+  const data = await api(
+    `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/agent-run`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        research_goal: $("agentGoal").value.trim(),
+        quick_test: quickTest,
+        refresh_mode: refreshMode,
+        ...scope,
+      }),
+    }
+  );
+  if (!quickTest) renderFamilyReportBox(state.currentCaseFiles, state.currentCaseSummary, true);
+  startPolling(data.run.id);
+}
+
+$("btnRunAgent").addEventListener("click", () => triggerRun(false, false));
+$("btnQuickTest").addEventListener("click", () => triggerRun(true, false));
+$("btnRefreshData").addEventListener("click", () => {
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "agent"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-agent"));
+  triggerRun(false, true);
+});
+
+$("btnStopAgent").addEventListener("click", async () => {
+  if (!state.activeTreeId || !state.activeRunId) return;
+  await api(`/api/trees/${state.activeTreeId}/runs/${state.activeRunId}/stop`, { method: "POST" });
+  pollRunOnce(state.activeRunId);
+});
+
+$("btnCopyPrompt").addEventListener("click", async () => {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  const scope = getScopePayload();
+  const data = await api(
+    `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/prompt-preview`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        research_goal: $("agentGoal").value.trim(),
+        ...scope,
+      }),
+    }
+  );
+  await navigator.clipboard.writeText(data.prompt);
+  $("liveProgressBar").classList.remove("hidden");
+  $("progressSpinner").classList.add("hidden");
+  $("agentStatusBadge").textContent = t("statusPromptCopied");
+});
+
+/* ---------------- Artifacts, Search Logs & Letters ---------------- */
+
+$("artifactForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  const fd = new FormData();
+  fd.append("title", $("artTitle").value.trim());
+  fd.append("artifact_type", $("artType").value);
+  fd.append("status", $("artStatus").value);
+  fd.append("source_url", $("artUrl").value.trim());
+  fd.append("notes", $("artNotes").value.trim());
+  if ($("artFile").files[0]) fd.append("file", $("artFile").files[0]);
+
+  await api(
+    `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/artifacts`,
+    { method: "POST", body: fd }
+  );
+  $("artifactForm").reset();
+  await selectPerson(state.activePersonXref);
+  await loadPersons();
+});
+
+window.deleteArtifactItem = async function (artifactId) {
+  if (!state.activeTreeId) return;
+  await api(`/api/trees/${state.activeTreeId}/artifacts/${artifactId}`, { method: "DELETE" });
+  await selectPerson(state.activePersonXref);
+  await loadPersons();
+};
+
+$("searchLogForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  await api(
+    `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/search-log`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_name: $("logSource").value.trim(),
+        query_text: $("logQuery").value.trim(),
+        outcome: $("logOutcome").value,
+        notes: $("logNotes").value.trim(),
+      }),
+    }
+  );
+  $("searchLogForm").reset();
+  await selectPerson(state.activePersonXref);
+  await loadPersons();
+});
+
+$("btnGenLetter").addEventListener("click", async () => {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  const data = await api(
+    `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/archive-letter`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archive_name: $("letterArchiveName").value.trim() || t("defaultArchiveName") }),
+    }
+  );
+  $("letterOutput").value = data.letter;
+});
+
+$("btnCopyLetter").addEventListener("click", async () => {
+  if (!$("letterOutput").value) return;
+  await navigator.clipboard.writeText($("letterOutput").value);
+});
+
+$("btnSaveLetterWord").addEventListener("click", async () => {
+  const txt = $("letterOutput").value.trim();
+  if (!txt) return;
+  const arch = $("letterArchiveName").value.trim() || t("archiveQueryDefault");
+  const title = `${arch} — ${state.activePersonName || "предок"}`;
+  const safeBase = `pismo_${state.activePersonXref || "archive"}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
+  await downloadAsWord(title, txt, safeBase);
+});
+
+// startup handled by initApp()
+
+
+/* ---------------- Geo-Routed Quick Links & Copyable Translit Chips ---------------- */
+
+window.copyChipText = async function (el, txt) {
+  try {
+    await navigator.clipboard.writeText(txt);
+    const orig = el.textContent;
+    el.textContent = "✓ " + orig;
+    setTimeout(() => { el.textContent = orig; }, 900);
+  } catch (_) {}
+};
+
+function renderQuickLinks() {
+  const allLinks = state.currentQuickLinks || [];
+  const matched = allLinks.filter((l) => l.matched !== false);
+  const extraCount = allLinks.length - matched.length;
+  const toShow = state.showAllDbs ? allLinks : matched;
+
+  const btn = $("btnToggleAllDbs");
+  if (btn) {
+    if (extraCount <= 0) {
+      btn.classList.add("hidden");
+    } else {
+      btn.classList.remove("hidden");
+      btn.textContent = state.showAllDbs ? t("btnOnlyRegion") : `${t("btnShowAllDbs")} (+${extraCount})`;
+    }
+  }
+
+  $("pQuickLinks").innerHTML = toShow
+    .map((l) => {
+      const cls = l.matched === false ? "quick-link-extra" : "";
+      const copyAttr = l.copy_text ? ` onclick="if(navigator.clipboard) navigator.clipboard.writeText('${esc(l.copy_text)}').catch(()=>{})"` : "";
+      return `<a class="${cls}" href="${esc(l.url)}" target="_blank" rel="noopener"${copyAttr}>🔍 ${esc(l.source)}</a>`;
+    })
+    .join("");
+}
+
+if ($("btnToggleAllDbs")) {
+  $("btnToggleAllDbs").addEventListener("click", () => {
+    state.showAllDbs = !state.showAllDbs;
+    renderQuickLinks();
+  });
+}
+
+/* ---------------- Standalone Persons (Bottom-Left Sidebar) ---------------- */
+
+async function loadStandalonePersons() {
+  const q = $("standaloneSearch") ? $("standaloneSearch").value.trim() : "";
+  const params = q ? `?q=${encodeURIComponent(q)}` : "";
+  const data = await api(`/api/standalone/persons${params}`);
+  state.standalonePersons = data.items || [];
+  renderStandaloneList();
+}
+
+function renderStandaloneList() {
+  const el = $("standaloneList");
+  if (!el) return;
+  if (!state.standalonePersons.length) {
+    el.innerHTML = `<div class="muted" style="padding:6px;">${esc(t("standaloneEmptyHint"))}</div>`;
+    return;
+  }
+  el.innerHTML = state.standalonePersons
+    .map((p) => {
+      const active = state.activeTreeId === "_standalone" && state.activePersonXref === p.xref ? "active" : "";
+      const yrs = `${p.birth_year || "?"}–${p.death_year || "?"}`;
+      const plc = p.birth_place || p.residence_place || p.death_place || t("placeNotSpecified");
+      return `
+        <div class="standalone-item ${active}" data-xref="${esc(p.xref)}">
+          <div class="standalone-item-name">👤 ${formatPersonNameWithBiggerSurname(p)}</div>
+          <div class="standalone-item-sub">${esc(yrs)} · ${esc(plc)}</div>
+          <div class="standalone-item-actions">
+            ${p.is_researched ? '<span class="pill-mini pill-ok">✓ проверено</span>' : ""}
+            <button class="btn btn-secondary btn-xs" onclick="event.stopPropagation(); openEditStandaloneByXref('${esc(p.xref)}')">✎</button>
+            <button class="btn btn-danger btn-xs" title="${esc(t("btnDeleteStandaloneTitle"))}" onclick="event.stopPropagation(); deleteStandaloneConfirm('${esc(p.xref)}', '${esc(p.full_name)}')">✕</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  el.querySelectorAll(".standalone-item").forEach((node) => {
+    node.addEventListener("click", () => selectStandalonePerson(node.dataset.xref));
+  });
+  if (state.activeTreeId === "_standalone") {
+    renderStandaloneMiddleColumn();
+  }
+}
+
+async function selectStandalonePerson(xref) {
+  state.activeTreeId = "_standalone";
+  state.activePersonXref = xref;
+  stopPolling();
+  renderTreeList();
+  renderStandaloneList();
+  $("activeTreeBanner").textContent = t("bannerStandalone");
+  if ($("btnOpenAnchors")) $("btnOpenAnchors").classList.add("hidden");
+  renderStandaloneMiddleColumn();
+  const data = await api(`/api/trees/_standalone/persons/${encodeURIComponent(xref)}`);
+  renderPersonWorkspace(data);
+}
+
+function fillStandaloneModal(p) {
+  $("spEditXref").value = p ? (p.xref || "") : "";
+  $("modalStandaloneTitle").textContent = p ? t("modalStandaloneEdit") : t("modalStandaloneAdd");
+  $("btnSaveStandalone").textContent = p ? t("btnSaveChanges") : t("btnSaveStandalone");
+  $("spSurname").value = p ? (p.surname || "") : "";
+  $("spMaidenSurname").value = p ? (p.maiden_surname || "") : "";
+  // Extract first name if patronymic is stored separately
+  let givenOnly = p ? (p.given_name || "") : "";
+  const patr = p ? (p.patronymic || "") : "";
+  if (patr && givenOnly.endsWith(" " + patr)) {
+    givenOnly = givenOnly.slice(0, -(patr.length + 1));
+  }
+  $("spGivenName").value = givenOnly;
+  $("spPatronymic").value = patr;
+  $("spSex").value = p ? (p.sex || "") : "";
+  $("spBirthDate").value = p ? (p.birth_date || "") : "";
+  $("spBirthPlace").value = p ? (p.birth_place || "") : "";
+  $("spResidencePlace").value = p ? (p.residence_place || "") : "";
+  $("spMarriageDate").value = p ? (p.marriage_date || "") : "";
+  $("spSpouseName").value = p ? (p.spouse_name || "") : "";
+  $("spDeathDate").value = p ? (p.death_date || "") : "";
+  $("spDeathPlace").value = p ? (p.death_place || "") : "";
+  $("spReligion").value = p ? (p.religion_ethnicity || "") : "";
+  $("spNotes").value = p ? (p.notes || "") : "";
+  if ($("spFiles")) $("spFiles").value = "";
+  if ($("spFilesList")) {
+    $("spFilesList").innerHTML = "";
+    $("spFilesList").classList.add("hidden");
+  }
+  $("modalStandalonePerson").classList.remove("hidden");
+}
+
+$("btnOpenAddPerson").addEventListener("click", () => fillStandaloneModal(null));
+$("btnEditStandalone").addEventListener("click", () => {
+  if (state.currentPersonDetail && state.currentPersonDetail.is_standalone) {
+    fillStandaloneModal(state.currentPersonDetail.person);
+  }
+});
+
+window.openEditStandaloneByXref = function (xref) {
+  const p = state.standalonePersons.find((x) => x.xref === xref);
+  if (p) fillStandaloneModal(p);
+};
+
+window.deleteStandaloneConfirm = async function (xref, name) {
+  if (!confirm(`${t("confirmDeleteStandalone")} («${name}»)`)) return;
+  await api(`/api/standalone/persons/${encodeURIComponent(xref)}`, { method: "DELETE" });
+  if (state.activeTreeId === "_standalone" && state.activePersonXref === xref) {
+    state.activePersonXref = null;
+    $("personWorkspace").classList.add("hidden");
+    $("emptyState").classList.remove("hidden");
+  }
+  await loadStandalonePersons();
+};
+
+$("standalonePersonForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    surname: $("spSurname").value.trim(),
+    maiden_surname: $("spMaidenSurname").value.trim(),
+    given_name: $("spGivenName").value.trim(),
+    patronymic: $("spPatronymic").value.trim(),
+    sex: $("spSex").value,
+    birth_date: $("spBirthDate").value.trim(),
+    birth_place: $("spBirthPlace").value.trim(),
+    residence_place: $("spResidencePlace").value.trim(),
+    marriage_date: $("spMarriageDate").value.trim(),
+    spouse_name: $("spSpouseName").value.trim(),
+    death_date: $("spDeathDate").value.trim(),
+    death_place: $("spDeathPlace").value.trim(),
+    religion_ethnicity: $("spReligion").value.trim(),
+    notes: $("spNotes").value.trim(),
+  };
+  if (!payload.surname && !payload.given_name && !payload.maiden_surname) {
+    alert(t("alertNeedName"));
+    return;
+  }
+  const editXref = $("spEditXref").value.trim();
+  let res;
+  if (editXref) {
+    res = await api(`/api/standalone/persons/${encodeURIComponent(editXref)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } else {
+    res = await api("/api/standalone/persons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+  const filesInput = $("spFiles");
+  const selectedFiles = filesInput && filesInput.files ? Array.from(filesInput.files) : [];
+  if (selectedFiles.length > 0) {
+    const submitBtn = $("btnSaveStandalone");
+    const prevBtnText = submitBtn ? submitBtn.textContent : "";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = t("spUploadingFiles");
+    }
+    try {
+      for (const f of selectedFiles) {
+        const fd = new FormData();
+        const stem = f.name.replace(/\.[^.]+$/, "") || f.name;
+        fd.append("title", stem);
+        fd.append("artifact_type", "document");
+        fd.append("source_url", "");
+        fd.append("status", "single-source");
+        fd.append("notes", t("uploadedFromCardNote"));
+        fd.append("file", f);
+        await api(`/api/trees/_standalone/persons/${encodeURIComponent(res.person.xref)}/artifacts`, {
+          method: "POST",
+          body: fd,
+        });
+      }
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevBtnText;
+      }
+    }
+  }
+  closeModals();
+  await loadStandalonePersons();
+  await selectStandalonePerson(res.person.xref);
+});
+
+if ($("spFiles")) {
+  $("spFiles").addEventListener("change", () => {
+    const listEl = $("spFilesList");
+    if (!listEl) return;
+    const files = Array.from($("spFiles").files || []);
+    if (!files.length) {
+      listEl.innerHTML = "";
+      listEl.classList.add("hidden");
+      return;
+    }
+    listEl.innerHTML = files
+      .map((f) => `<span class="sp-file-chip">📎 ${esc(f.name)}</span>`)
+      .join("");
+    listEl.classList.remove("hidden");
+  });
+}
+
+let standaloneDebounce = null;
+if ($("standaloneSearch")) {
+  $("standaloneSearch").addEventListener("input", () => {
+    clearTimeout(standaloneDebounce);
+    standaloneDebounce = setTimeout(loadStandalonePersons, 200);
+  });
+}
+
+// standalone loaded by initApp()
+
+
+/* ---------------- Main Couple (Husband & Wife) Anchors Modal ---------------- */
+
+let currentAnchorsObj = { husband: null, wife: null };
+
+async function fetchAnchorSelect(selectId, query, selectedXref, pinnedPerson) {
+  if (!state.activeTreeId || state.activeTreeId === "_standalone") return;
+  const params = new URLSearchParams({ include_living: "true", limit: "120", q: (query || "").trim() });
+  const res = await api(`/api/trees/${state.activeTreeId}/persons?${params}`);
+  const items = res.items || [];
+  const merged = [];
+  const seen = new Set();
+  if (pinnedPerson && pinnedPerson.xref) {
+    merged.push(pinnedPerson);
+    seen.add(pinnedPerson.xref);
+  }
+  for (const p of items) {
+    if (!seen.has(p.xref)) {
+      merged.push(p);
+      seen.add(p.xref);
+    }
+  }
+  const sel = $(selectId);
+  const opts = [`<option value="">${esc(t("optNone"))}</option>`].concat(
+    merged.map((p) => {
+      const yrs = p.birth_year ? ` (${p.birth_year})` : "";
+      const selAttr = p.xref === selectedXref ? "selected" : "";
+      return `<option value="${esc(p.xref)}" ${selAttr}>${esc(p.full_name)}${esc(yrs)} [${esc(p.xref)}]</option>`;
+    })
+  );
+  sel.innerHTML = opts.join("");
+}
+
+if ($("btnOpenAnchors")) {
+  $("btnOpenAnchors").addEventListener("click", async () => {
+    if (!state.activeTreeId || state.activeTreeId === "_standalone") return;
+    const ancRes = await api(`/api/trees/${state.activeTreeId}/anchors`);
+    const anc = ancRes.anchors || {};
+    currentAnchorsObj = { husband: anc.husband || null, wife: anc.wife || null };
+    $("anchorHusbandSearch").value = "";
+    $("anchorWifeSearch").value = "";
+    await Promise.all([
+      fetchAnchorSelect("anchorHusbandSelect", "", anc.husband_xref || "", anc.husband),
+      fetchAnchorSelect("anchorWifeSelect", "", anc.wife_xref || "", anc.wife),
+    ]);
+    $("modalAnchors").classList.remove("hidden");
+  });
+}
+
+let ancHSub = null;
+let ancWSub = null;
+if ($("anchorHusbandSearch")) {
+  $("anchorHusbandSearch").addEventListener("input", (e) => {
+    clearTimeout(ancHSub);
+    ancHSub = setTimeout(() => {
+      fetchAnchorSelect("anchorHusbandSelect", e.target.value, $("anchorHusbandSelect").value, currentAnchorsObj.husband);
+    }, 200);
+  });
+}
+if ($("anchorWifeSearch")) {
+  $("anchorWifeSearch").addEventListener("input", (e) => {
+    clearTimeout(ancWSub);
+    ancWSub = setTimeout(() => {
+      fetchAnchorSelect("anchorWifeSelect", e.target.value, $("anchorWifeSelect").value, currentAnchorsObj.wife);
+    }, 200);
+  });
+}
+
+if ($("anchorsForm")) {
+  $("anchorsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.activeTreeId || state.activeTreeId === "_standalone") return;
+    await api(`/api/trees/${state.activeTreeId}/anchors`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        husband_xref: $("anchorHusbandSelect").value || null,
+        wife_xref: $("anchorWifeSelect").value || null,
+      }),
+    });
+    closeModals();
+    await loadPersons();
+  });
+}
+
+
+/* ---------------- v0.8.0: Safe GEDCOM Reimport with Auto-Backup ---------------- */
+
+window.openReimportModal = function (treeId, treeName) {
+  $("reimportTreeId").value = treeId;
+  $("reimportTreeLabel").textContent = `${t("bannerTreePrefix")}${treeName}`;
+  $("reimportTreeFile").value = "";
+  $("modalReimport").classList.remove("hidden");
+};
+
+if ($("reimportTreeForm")) {
+  $("reimportTreeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const treeId = $("reimportTreeId").value;
+    const file = $("reimportTreeFile").files[0];
+    if (!treeId || !file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    const data = await api(`/api/trees/${treeId}/reimport`, { method: "POST", body: fd });
+    closeModals();
+    const st = (data.tree && data.tree.reimport_stats) || {};
+    const msg = [
+      t("reimportUpdated", { count: data.tree.person_count }),
+      `${t("reimportPreserved", { preserved: st.preserved_cases || 0 })}${st.remapped_cases ? t("reimportRemapped", { remapped: st.remapped_cases }) : ""}.`,
+      st.backup_file ? t("reimportBackup", { file: st.backup_file }) : "",
+    ].filter(Boolean).join("\n");
+    alert(msg);
+    await loadTrees();
+    if (state.activeTreeId === treeId) {
+      await loadPersons();
+      if (state.activePersonXref) {
+        try { await selectPerson(state.activePersonXref); } catch (_) {}
+      }
+    }
+  });
+}
+
+/* ---------------- v0.8.0: Tree Checklist ("Что внести в древо") ---------------- */
+
+function renderTreeTodos(todos) {
+  const list = todos || [];
+  const openCount = list.filter((td) => !td.is_done).length;
+  if ($("cntTodos")) $("cntTodos").textContent = openCount > 0 ? `${openCount}/${list.length}` : String(list.length);
+
+  const jumpBtn = $("btnJumpTodos");
+  if (jumpBtn) {
+    if (openCount > 0) {
+      jumpBtn.classList.remove("hidden");
+      jumpBtn.textContent = `${t("btnJumpTodosPrefix")}${openCount} →`;
+    } else {
+      jumpBtn.classList.add("hidden");
+    }
+  }
+
+  const el = $("treeTodosList");
+  if (!el) return;
+  if (!list.length) {
+    el.innerHTML = `<div class="muted">${esc(t("todosEmpty"))}</div>`;
+    return;
+  }
+  el.innerHTML = list
+    .map((td) => {
+      const doneCls = td.is_done ? "todo-done" : "";
+      const checkedAttr = td.is_done ? "checked" : "";
+      const linkHtml = td.source_url
+        ? `<a href="${esc(td.source_url)}" target="_blank" rel="noopener">🔗 ${esc(td.source_ref || t("sourceLink"))}</a>`
+        : td.source_ref
+          ? `<span>${esc(td.source_ref)}</span>`
+          : "";
+      return `
+        <div class="todo-item ${doneCls}">
+          <div class="todo-left">
+            <input type="checkbox" ${checkedAttr} onchange="toggleTreeTodoItem('${esc(td.id)}', this.checked)" title="${esc(t("todoCheckTitle"))}">
+            <div>
+              <div class="todo-text">${esc(td.text)}</div>
+              <div class="todo-meta">
+                <span class="pill-mini">${esc(td.confidence || "single-source")}</span>
+                ${linkHtml}
+                ${td.is_done && td.done_at ? `<span>${esc(t("todoDoneAt"))}${esc(fmtNiceDate(td.done_at))}</span>` : ""}
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-danger btn-xs" onclick="deleteTreeTodoItem('${esc(td.id)}')" title="${esc(t("deleteTodoTitle"))}">✕</button>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+if ($("btnJumpTodos")) {
+  $("btnJumpTodos").addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "todos"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-todos"));
+  });
+}
+
+if ($("treeTodoForm")) {
+  $("treeTodoForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.activeTreeId || !state.activePersonXref) return;
+    await api(`/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: $("todoText").value.trim(),
+        source_ref: $("todoSource").value.trim(),
+        source_url: $("todoUrl").value.trim(),
+        confidence: $("todoConfidence").value,
+      }),
+    });
+    $("treeTodoForm").reset();
+    await selectPerson(state.activePersonXref);
+    await loadPersons();
+  });
+}
+
+window.toggleTreeTodoItem = async function (todoId, isDone) {
+  if (!state.activeTreeId) return;
+  await api(`/api/trees/${state.activeTreeId}/todos/${encodeURIComponent(todoId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ is_done: Boolean(isDone) }),
+  });
+  await selectPerson(state.activePersonXref);
+  await loadPersons();
+};
+
+window.deleteTreeTodoItem = async function (todoId) {
+  if (!state.activeTreeId) return;
+  await api(`/api/trees/${state.activeTreeId}/todos/${encodeURIComponent(todoId)}`, { method: "DELETE" });
+  await selectPerson(state.activePersonXref);
+  await loadPersons();
+};
+
+/* ---------------- v0.8.0: Data Backups ---------------- */
+
+function fmtBytes(n) {
+  const num = Number(n || 0);
+  if (num < 1024) return `${num} ${t("sizeB")}`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} ${t("sizeKB")}`;
+  return `${(num / (1024 * 1024)).toFixed(2)} ${t("sizeMB")}`;
+}
+
+async function loadBackupsList() {
+  const el = $("backupsList");
+  if (!el) return;
+  try {
+    const data = await api("/api/backups");
+    const items = data.backups || [];
+    if (!items.length) {
+      el.innerHTML = `<div class="muted" style="font-size:12px;">${esc(t("noBackups"))}</div>`;
+      return;
+    }
+    el.innerHTML = items
+      .map(
+        (b) => `
+        <div class="backup-row">
+          <div><strong>${esc(b.filename)}</strong> <span class="muted">(${esc(fmtBytes(b.size))})</span></div>
+          <a class="btn btn-secondary btn-xs" href="/api/backups/${encodeURIComponent(b.filename)}">${esc(t("btnDownload"))}</a>
+        </div>`
+      )
+      .join("");
+  } catch (_) {
+    el.innerHTML = `<div class="muted">${esc(t("backupsLoadErr"))}</div>`;
+  }
+}
+
+if ($("btnCreateBackupNow")) {
+  $("btnCreateBackupNow").addEventListener("click", async () => {
+    const btn = $("btnCreateBackupNow");
+    btn.disabled = true;
+    btn.textContent = t("creatingBackup");
+    try {
+      await api("/api/backups", { method: "POST" });
+      await loadBackupsList();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t("btnBackupNow");
+    }
+  });
+}
+
+/* ---------------- v0.8.0: Place -> Parish / Archive Cache Modal ---------------- */
+
+let placeCacheItems = [];
+
+function resetPlaceCacheForm(prefillPlace = "") {
+  if (!$("placeCacheForm")) return;
+  $("placeCacheForm").reset();
+  $("pcEditId").value = "";
+  $("pcLabel").value = prefillPlace || "";
+  $("btnSavePlaceCache").textContent = t("btnSavePlace");
+  $("btnResetPlaceForm").classList.add("hidden");
+}
+
+async function loadPlaceCacheList() {
+  const el = $("placeCacheList");
+  if (!el) return;
+  const data = await api("/api/place-cache");
+  placeCacheItems = data.items || [];
+  if (!placeCacheItems.length) {
+    el.innerHTML = `<div class="muted" style="font-size:12.5px;">${esc(t("noPlaces"))}</div>`;
+    return;
+  }
+  el.innerHTML = placeCacheItems
+    .map((it) => {
+      const details = [
+        it.parish ? `${t("lblParishShort")}${it.parish}` : "",
+        it.uezd_region || "",
+        it.archive_name ? `${t("lblArchiveShort")}${it.archive_name}` : "",
+        it.fund_hint ? `${t("lblFundsShort")}${it.fund_hint}` : "",
+        it.archive_email ? `✉ ${it.archive_email}` : "",
+        it.notes || "",
+      ].filter(Boolean);
+      return `
+        <div class="place-cache-card">
+          <div>
+            <div><strong>${esc(it.place_label)}</strong> ${it.auto_discovered ? `<span class="pill-mini">${esc(t("pillAuto"))}</span>` : ""}</div>
+            <div class="muted" style="margin-top:2px;">${esc(details.join(" · "))}</div>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0;">
+            <button type="button" class="btn btn-secondary btn-xs" onclick="editPlaceCacheItem('${esc(it.id)}')">✎</button>
+            <button type="button" class="btn btn-danger btn-xs" onclick="deletePlaceCacheItem('${esc(it.id)}')">✕</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+window.editPlaceCacheItem = function (id) {
+  const it = placeCacheItems.find((x) => x.id === id);
+  if (!it) return;
+  $("pcEditId").value = it.id;
+  $("pcLabel").value = it.place_label || "";
+  $("pcParish").value = it.parish || "";
+  $("pcRegion").value = it.uezd_region || "";
+  $("pcArchive").value = it.archive_name || "";
+  $("pcFund").value = it.fund_hint || "";
+  $("pcEmail").value = it.archive_email || "";
+  $("pcUrl").value = it.archive_url || "";
+  $("pcNotes").value = it.notes || "";
+  $("btnSavePlaceCache").textContent = t("btnSaveChanges");
+  $("btnResetPlaceForm").classList.remove("hidden");
+};
+
+window.deletePlaceCacheItem = async function (id) {
+  await api(`/api/place-cache/${encodeURIComponent(id)}`, { method: "DELETE" });
+  await loadPlaceCacheList();
+  if (state.activePersonXref) await selectPerson(state.activePersonXref);
+};
+
+async function openPlaceCacheModal(prefillPlace = "") {
+  resetPlaceCacheForm(prefillPlace);
+  $("modalPlaceCache").classList.remove("hidden");
+  await loadPlaceCacheList();
+}
+
+if ($("btnOpenPlaceCache")) {
+  $("btnOpenPlaceCache").addEventListener("click", () => openPlaceCacheModal(""));
+}
+if ($("btnPersonPlaceCache")) {
+  $("btnPersonPlaceCache").addEventListener("click", () => {
+    const bp = (state.currentPersonDetail && state.currentPersonDetail.person && state.currentPersonDetail.person.birth_place) || "";
+    openPlaceCacheModal(bp);
+  });
+}
+if ($("btnResetPlaceForm")) {
+  $("btnResetPlaceForm").addEventListener("click", () => resetPlaceCacheForm(""));
+}
+if ($("placeCacheForm")) {
+  $("placeCacheForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const editId = $("pcEditId").value.trim();
+    const payload = {
+      place_label: $("pcLabel").value.trim(),
+      parish: $("pcParish").value.trim(),
+      uezd_region: $("pcRegion").value.trim(),
+      archive_name: $("pcArchive").value.trim(),
+      fund_hint: $("pcFund").value.trim(),
+      archive_email: $("pcEmail").value.trim(),
+      archive_url: $("pcUrl").value.trim(),
+      notes: $("pcNotes").value.trim(),
+    };
+    if (editId) {
+      await api(`/api/place-cache/${encodeURIComponent(editId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } else {
+      await api("/api/place-cache", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    }
+    resetPlaceCacheForm("");
+    await loadPlaceCacheList();
+    if (state.activePersonXref) await selectPerson(state.activePersonXref);
+  });
+}
+
+
+/* ---------------- v0.8.2: GEDCOM Media Import & Document OCR ---------------- */
+
+window.importGedcomMedia = async function (mediaIndex, andRunOcr = false) {
+  if (!state.activeTreeId || !state.activePersonXref || !state.currentPersonDetail) return;
+  const mediaList = (state.currentPersonDetail.person && state.currentPersonDetail.person.media) || [];
+  const item = mediaList[mediaIndex];
+  if (!item || !item.file) return;
+  try {
+    const res = await api(
+      `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/import-gedcom-media`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          media_source: item.file,
+          title: item.title || "",
+          artifact_type: item.is_primary === "1" ? "photo" : "document",
+        }),
+      }
+    );
+    await selectPerson(state.activePersonXref);
+    await loadPersons();
+    if (andRunOcr && res.artifact && res.artifact.id) {
+      await runArtifactOcr(res.artifact.id);
+    }
+  } catch (err) {
+    alert(`${t("gedImportErr")}${err.message || err}`);
+  }
+};
+
+window.runArtifactOcr = async function (artifactId) {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  try {
+    const data = await api(
+      `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/artifacts/${encodeURIComponent(artifactId)}/ocr`,
+      { method: "POST" }
+    );
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "agent"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-agent"));
+    startPolling(data.run.id);
+  } catch (err) {
+    alert(`${t("ocrStartErr")}${err.message || err}`);
+  }
+};
+
+
+/* ---------------- v0.9.0: Side-by-Side Photo + Original-Language OCR Modal ---------------- */
+
+window.openOcrViewer = function (artifactId) {
+  if (!state.currentPersonDetail || !state.activeTreeId || !state.activePersonXref) return;
+  const art = (state.currentPersonDetail.artifacts || []).find((a) => a.id === artifactId);
+  if (!art) return;
+  state.ocrArtifactId = artifactId;
+
+  $("ocrViewerTitle").textContent = art.title || t("modalOcrTitle");
+  $("ocrViewerText").value = art.ocr_text || "";
+  $("ocrViewerSavedMsg").classList.add("hidden");
+
+  const imgEl = $("ocrViewerImg");
+  const pdfEl = $("ocrViewerPdf");
+  const noImgEl = $("ocrViewerNoImg");
+  const zoomBtn = $("btnOcrZoom");
+
+  imgEl.classList.remove("zoomed");
+  const rel = art.file_rel_path || "";
+  const fileUrl = rel
+    ? `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/files/${rel}`
+    : "";
+  const isImg = /\.(png|jpe?g|webp|gif|bmp)$/i.test(rel);
+  const isPdf = /\.pdf$/i.test(rel);
+
+  if (isImg && fileUrl) {
+    imgEl.src = fileUrl + (fileUrl.includes("?") ? "&" : "?") + "_t=" + Date.now();
+    imgEl.classList.remove("hidden");
+    pdfEl.classList.add("hidden");
+    pdfEl.src = "about:blank";
+    noImgEl.classList.add("hidden");
+    if (zoomBtn) zoomBtn.classList.remove("hidden");
+  } else if (isPdf && fileUrl) {
+    imgEl.classList.add("hidden");
+    imgEl.src = "";
+    pdfEl.src = fileUrl;
+    pdfEl.classList.remove("hidden");
+    noImgEl.classList.add("hidden");
+    if (zoomBtn) zoomBtn.classList.add("hidden");
+  } else {
+    imgEl.classList.add("hidden");
+    imgEl.src = "";
+    pdfEl.classList.add("hidden");
+    pdfEl.src = "about:blank";
+    noImgEl.classList.remove("hidden");
+    if (zoomBtn) zoomBtn.classList.add("hidden");
+  }
+
+  $("modalOcrViewer").classList.remove("hidden");
+};
+
+if ($("ocrViewerImg")) {
+  $("ocrViewerImg").addEventListener("click", () => {
+    $("ocrViewerImg").classList.toggle("zoomed");
+  });
+}
+if ($("btnOcrZoom")) {
+  $("btnOcrZoom").addEventListener("click", () => {
+    $("ocrViewerImg").classList.toggle("zoomed");
+  });
+}
+if ($("btnOcrViewerSave")) {
+  $("btnOcrViewerSave").addEventListener("click", async () => {
+    if (!state.activeTreeId || !state.ocrArtifactId) return;
+    const btn = $("btnOcrViewerSave");
+    btn.disabled = true;
+    try {
+      const text = $("ocrViewerText").value;
+      await api(`/api/trees/${state.activeTreeId}/artifacts/${encodeURIComponent(state.ocrArtifactId)}/ocr`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ocr_text: text }),
+      });
+      $("ocrViewerSavedMsg").classList.remove("hidden");
+      if (state.activePersonXref) {
+        await selectPerson(state.activePersonXref);
+      }
+    } catch (err) {
+      alert(`${t("ocrSaveErr")}${err.message || err}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+if ($("btnOcrViewerRerun")) {
+  $("btnOcrViewerRerun").addEventListener("click", async () => {
+    const aid = state.ocrArtifactId;
+    if (!aid) return;
+    closeModals();
+    await runArtifactOcr(aid);
+  });
+}
+
+/* ---------------- App Initialization (Load Language First) ---------------- */
+
+async function initApp() {
+  try {
+    const data = await api("/api/config");
+    state.config = data.config || {};
+    state.presets = data.presets || {};
+    state.lang = state.config.language === "en" ? "en" : "uk";
+  } catch (_) {
+    state.lang = "uk";
+  }
+  applyI18n();
+  await Promise.all([loadTrees(), loadStandalonePersons()]);
+}
+
+initApp();
+
+
+/* ---------------- v1.0.0: Two-channel GitHub update checker ---------------- */
+if ($("btnCheckUpdates")) {
+  $("btnCheckUpdates").addEventListener("click", async () => {
+    const box = $("updatesStatusBox");
+    const btn = $("btnCheckUpdates");
+    if (!box) return;
+    btn.disabled = true;
+    box.textContent = t("updatesChecking");
+    try {
+      const res = await api("/api/updates/check");
+      const parts = [];
+      if (res.app && res.app.ok) {
+        if (res.app.update_available) {
+          const link = res.app.installer_url || res.app.release_url;
+          parts.push(`<div>${esc(t("updatesAvailable"))} <strong>v${esc(res.app.latest_version)}</strong> · <a href="${esc(link)}" target="_blank" rel="noopener" style="color:var(--accent);">${esc(t("updatesOpenRelease"))}</a></div>`);
+        } else {
+          parts.push(`<div>${esc(t("updatesUpToDate"))} (v${esc(res.app.current_version)})</div>`);
+        }
+      } else if (res.app && res.app.error) {
+        parts.push(`<div>RootTrace: ${esc(res.app.error)}</div>`);
+      }
+      if (res.skill && res.skill.ok) {
+        parts.push(`<div style="margin-top:4px;">${esc(t("updatesSkillLatest"))} <a href="${esc(res.skill.repo_url)}" target="_blank" rel="noopener" style="color:var(--accent);"><code>${esc(res.skill.sha)}</code> (${esc(res.skill.date)})</a></div>`);
+      }
+      box.innerHTML = parts.join("") || "—";
+    } catch (err) {
+      box.textContent = "⚠️ " + (err && err.message ? err.message : String(err));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}

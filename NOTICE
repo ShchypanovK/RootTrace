@@ -1,0 +1,14 @@
+RootTrace
+Copyright (c) 2026 Shchypanov K.
+Repository: https://github.com/ShchypanovK/RootTrace
+License: MIT (see LICENSE)
+
+Third-Party Attributions & Referenced Open-Source Projects:
+---------------------------------------------------------
+1. ex-ussr-kinship-research (optional local genealogy research skill)
+   Copyright (c) 2026 Denis Shiryaev
+   License: MIT
+   Repository: https://github.com/DenisSergeevitch/ex-ussr-kinship-research
+
+2. FastAPI, Uvicorn, python-multipart, pywebview
+   Used under their respective open-source licenses (MIT / BSD).
