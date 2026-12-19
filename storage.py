@@ -19,7 +19,8 @@ from typing import Any, Dict, List, Optional
 from gedcom_parser import ParsedFamily, ParsedPerson, generate_name_variants, parse_gedcom_bytes
 
 
-BASE_DIR = Path(__file__).resolve().parent
+import sys as _sys
+BASE_DIR = Path(_sys.executable).resolve().parent if getattr(_sys, "frozen", False) else Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 TREES_DIR = DATA_DIR / "trees"
 STANDALONE_TREE_ID = "_standalone"

@@ -65,13 +65,15 @@ from storage import (
 )
 
 
-BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
+import sys as _sys
+_BUNDLE_DIR = Path(getattr(_sys, "_MEIPASS", Path(__file__).resolve().parent))
+BASE_DIR = Path(_sys.executable).resolve().parent if getattr(_sys, "frozen", False) else Path(__file__).resolve().parent
+STATIC_DIR = _BUNDLE_DIR / "static" if (_BUNDLE_DIR / "static").is_dir() else (BASE_DIR / "static")
 
 ensure_dirs()
 ensure_standalone_workspace()
 
-app = FastAPI(title="RootTrace", version="1.0.0")
+app = FastAPI(title="RootTrace", version="1.0.1")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 

@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ========================================
-echo   RootTrace v1.0.0 - Desktop Window
+echo   RootTrace v1.0.1 - Desktop Window
 echo ========================================
 
 set "PY_CMD="

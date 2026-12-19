@@ -32,10 +32,18 @@ jobs:
           pyinstaller --noconfirm --clean --onedir --windowed `
             --name RootTrace `
             --add-data "static;static" `
+            --hidden-import app `
+            --hidden-import storage `
+            --hidden-import cli_runner `
+            --hidden-import gedcom_parser `
+            --hidden-import geo_and_translit `
+            --hidden-import report_export `
+            --hidden-import updater `
             --hidden-import uvicorn.logging `
             --hidden-import uvicorn.loops.auto `
             --hidden-import uvicorn.protocols.http.auto `
             --hidden-import uvicorn.lifespan.on `
+            --hidden-import webview.platforms.edgechromium `
             desktop.py
 
       - name: Build RootTrace_Setup.exe with Inno Setup
