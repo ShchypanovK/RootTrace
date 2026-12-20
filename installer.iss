@@ -1,5 +1,5 @@
 #define MyAppName "RootTrace"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "Shchypanov K."
 #define MyAppURL "https://github.com/ShchypanovK/RootTrace"
 #define MyAppExeName "RootTrace.exe"
@@ -34,6 +34,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "dist\RootTrace\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "skills\ex-ussr-kinship-research\*"; DestDir: "{app}\skills\ex-ussr-kinship-research"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

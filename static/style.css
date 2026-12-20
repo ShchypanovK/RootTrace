@@ -221,8 +221,9 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  overflow: hidden;
-  padding: 14px 18px 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 18px 24px;
   background: var(--bg);
 }
 
@@ -236,9 +237,9 @@ input:focus, select:focus, textarea:focus {
 .person-workspace {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: 0 0 auto;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .person-header {
@@ -408,9 +409,9 @@ input:focus, select:focus, textarea:focus {
 .tab-panel {
   display: none;
   margin-top: 8px;
-  flex: 1;
+  flex: 0 0 auto;
   min-height: 0;
-  overflow-y: auto;
+  overflow-y: visible;
 }
 .tab-panel.active { display: block; }
 
@@ -418,7 +419,7 @@ input:focus, select:focus, textarea:focus {
 .tab-panel-agent.active {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .agent-controls {
@@ -458,7 +459,10 @@ input:focus, select:focus, textarea:focus {
   gap: 5px;
   align-items: center;
   font-size: 11.5px;
-  max-height: 54px;
+  height: 58px;
+  min-height: 36px;
+  max-height: 260px;
+  resize: vertical;
   overflow-y: auto;
 }
 .lineage-chip {
@@ -524,14 +528,15 @@ input:focus, select:focus, textarea:focus {
 
 /* Adaptive Terminal Box (fills exact remaining screen height!) */
 .terminal-wrap {
-  flex: 0 1 20vh;
-  height: 20vh;
-  max-height: 20vh;
-  min-height: 92px;
+  flex: 0 0 auto;
+  height: 220px;
+  max-height: 75vh;
+  min-height: 110px;
   margin-top: 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
+  resize: vertical;
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -1018,7 +1023,10 @@ input:focus, select:focus, textarea:focus {
   margin-right: 2px;
 }
 .info-card-search .quick-links {
-  max-height: 295px;
+  height: 210px;
+  min-height: 84px;
+  max-height: 580px;
+  resize: vertical;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -1579,4 +1587,21 @@ input:focus, select:focus, textarea:focus {
 .share-fmt-btn.active {
   background: var(--accent);
   color: #fff;
+}
+
+/* v1.0.3: User-resizable workspace cards & archive hints */
+.info-card {
+  resize: vertical;
+  overflow-y: auto;
+  min-height: 84px;
+}
+.info-card-variants {
+  min-height: 74px;
+}
+.notes-box,
+.place-cache-box {
+  max-height: 125px;
+  min-height: 36px;
+  resize: vertical;
+  overflow-y: auto;
 }

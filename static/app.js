@@ -483,13 +483,7 @@ document.addEventListener("keydown", (e) => {
 /* ---------------- Modals & Settings ---------------- */
 
 window.closeModals = function () {
-  $("modalUpload").classList.add("hidden");
-  $("modalSettings").classList.add("hidden");
-  if ($("modalStandalonePerson")) $("modalStandalonePerson").classList.add("hidden");
-  if ($("modalAnchors")) $("modalAnchors").classList.add("hidden");
-  if ($("modalReimport")) $("modalReimport").classList.add("hidden");
-  if ($("modalPlaceCache")) $("modalPlaceCache").classList.add("hidden");
-  if ($("modalOcrViewer")) $("modalOcrViewer").classList.add("hidden");
+  document.querySelectorAll(".modal").forEach((m) => m.classList.add("hidden"));
 };
 
 $("btnOpenUpload").addEventListener("click", () => {
@@ -1465,8 +1459,34 @@ function startPolling(runId) {
   }, 1000);
 }
 
+async function ensureCliReady() {
+  try {
+    const chk = await api("/api/cli-check");
+    if (chk.ok) return true;
+    const exe = chk.executable || "agy";
+    $("cliMissingBody").textContent = t("cliMissingText").replace("{exe}", exe);
+    if (chk.installed && chk.installed.length) {
+      $("cliMissingInstalled").textContent =
+        t("cliMissingFoundOther").replace("{list}", chk.installed.join(", ")) + " " + t("cliMissingTip");
+    } else {
+      $("cliMissingInstalled").textContent = t("cliMissingTip");
+    }
+    $("modalCliMissing").classList.remove("hidden");
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+$("btnCliMissingSettings").addEventListener("click", () => {
+  closeModals();
+  if ($("btnOpenSettings")) $("btnOpenSettings").click();
+  else $("modalSettings").classList.remove("hidden");
+});
+
 async function triggerRun(quickTest, refreshMode = false) {
   if (!state.activeTreeId || !state.activePersonXref) return;
+  if (!(await ensureCliReady())) return;
   const scope = getScopePayload();
   const data = await api(
     `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/agent-run`,
@@ -1485,7 +1505,21 @@ async function triggerRun(quickTest, refreshMode = false) {
   startPolling(data.run.id);
 }
 
-$("btnRunAgent").addEventListener("click", () => triggerRun(false, false));
+$("btnRunAgent").addEventListener("click", () => {
+  if (!state.activeTreeId || !state.activePersonXref) return;
+  $("modalSearchConfirm").classList.remove("hidden");
+});
+$("btnSearchConfirmYes").addEventListener("click", () => {
+  closeModals();
+  triggerRun(false, false);
+});
+$("btnSearchConfirmNo").addEventListener("click", () => {
+  closeModals();
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "artifacts"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-artifacts"));
+  const panel = $("tab-artifacts");
+  if (panel) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
 $("btnQuickTest").addEventListener("click", () => triggerRun(true, false));
 $("btnRefreshData").addEventListener("click", () => {
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "agent"));
@@ -2275,6 +2309,7 @@ window.importGedcomMedia = async function (mediaIndex, andRunOcr = false) {
 
 window.runArtifactOcr = async function (artifactId) {
   if (!state.activeTreeId || !state.activePersonXref) return;
+  if (!(await ensureCliReady())) return;
   try {
     const data = await api(
       `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/artifacts/${encodeURIComponent(artifactId)}/ocr`,
@@ -2395,6 +2430,25 @@ async function initApp() {
   }
   applyI18n();
   await Promise.all([loadTrees(), loadStandalonePersons()]);
+  checkAppUpdateOnStartup();
+}
+
+async function checkAppUpdateOnStartup() {
+  try {
+    const res = await api("/api/updates/app");
+    if (!res || !res.ok || !res.update_available || !res.latest_version) return;
+    const bodyEl = $("updateAvailableBody");
+    const linkEl = $("btnDownloadUpdate");
+    const modalEl = $("modalUpdateAvailable");
+    if (!bodyEl || !linkEl || !modalEl) return;
+    bodyEl.textContent = t("modalUpdateBody")
+      .replace("{latest}", `v${res.latest_version}`)
+      .replace("{current}", `v${res.current_version}`);
+    linkEl.href = res.installer_url || res.release_url || "https://github.com/ShchypanovK/RootTrace/releases/latest";
+    modalEl.classList.remove("hidden");
+  } catch (_) {
+    // Offline or GitHub rate-limited — stay completely silent
+  }
 }
 
 initApp();

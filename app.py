@@ -13,8 +13,8 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from updater import check_all_updates
-from cli_runner import CLI_PRESETS, build_case_prompt, start_cli_run, start_ocr_run, stop_cli_run
+from updater import check_all_updates, check_app_update
+from cli_runner import CLI_PRESETS, build_case_prompt, check_cli_available, start_cli_run, start_ocr_run, stop_cli_run
 from geo_and_translit import build_routed_databases
 from report_export import (
     export_tree_gedcom_with_notes,
@@ -29,6 +29,7 @@ from storage import (
     add_artifact,
     add_search_log,
     add_tree_todo,
+    cleanup_stale_running_runs,
     create_data_backup,
     create_standalone_person,
     create_tree_from_gedcom,
@@ -72,8 +73,9 @@ STATIC_DIR = _BUNDLE_DIR / "static" if (_BUNDLE_DIR / "static").is_dir() else (B
 
 ensure_dirs()
 ensure_standalone_workspace()
+cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.0.2")
+app = FastAPI(title="RootTrace", version="1.0.3")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -207,6 +209,11 @@ def api_get_config():
 def api_save_config(body: ConfigBody):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     return {"config": save_config(updates)}
+
+
+@app.get("/api/cli-check")
+def api_cli_check():
+    return check_cli_available()
 
 
 # ---------------- Isolated GEDCOM Trees ----------------
@@ -492,6 +499,12 @@ def api_prompt_preview(tree_id: str, person_xref: str, body: AgentRunBody):
 
 @app.post("/api/trees/{tree_id}/persons/{person_xref}/agent-run")
 def api_start_agent_run(tree_id: str, person_xref: str, body: AgentRunBody):
+    chk = check_cli_available(body.custom_command)
+    if not chk["ok"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"CLI '{chk['executable']}' not found in PATH.",
+        )
     run = start_cli_run(
         tree_id=tree_id,
         person_xref=person_xref,
@@ -887,6 +900,12 @@ def api_import_gedcom_media(tree_id: str, person_xref: str, body: ImportGedcomMe
 
 @app.post("/api/trees/{tree_id}/persons/{person_xref}/artifacts/{artifact_id}/ocr")
 def api_start_artifact_ocr(tree_id: str, person_xref: str, artifact_id: str):
+    chk = check_cli_available()
+    if not chk["ok"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"CLI '{chk['executable']}' not found in PATH.",
+        )
     try:
         run = start_ocr_run(tree_id, person_xref, artifact_id)
         return {"run": run}
@@ -904,6 +923,11 @@ def api_save_artifact_ocr(tree_id: str, artifact_id: str, body: SaveOcrBody):
 @app.get("/api/updates/check")
 def api_check_updates():
     return check_all_updates(app.version)
+
+
+@app.get("/api/updates/app")
+def api_check_app_update():
+    return check_app_update(app.version)
 
 
 if __name__ == "__main__":

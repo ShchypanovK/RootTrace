@@ -31,8 +31,8 @@ PLACE_CACHE_PATH = DATA_DIR / "place_cache.json"
 
 
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "cli_preset": "agy_full",
-    "cli_command_template": 'agy --dangerously-skip-permissions --output-format stream-json {add_dir_flag} -p "{prompt_file_instruction}"',
+    "cli_preset": "agy_auto",
+    "cli_command_template": 'agy --mode=auto --output-format stream-json {add_dir_flag} -p "{prompt_file_instruction}"',
     "skill_path": "",
     "hide_living_in_agent": True,
     "has_familysearch_account": True,
@@ -72,13 +72,28 @@ def ensure_dirs() -> None:
         PLACE_CACHE_PATH.write_text("[]", encoding="utf-8")
 
 
+def _detect_bundled_skill_path() -> str:
+    candidate = BASE_DIR / "skills" / "ex-ussr-kinship-research"
+    if (candidate / "SKILL.md").is_file():
+        return str(candidate)
+    return ""
+
+
 def load_config() -> Dict[str, Any]:
     ensure_dirs()
     try:
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        return {**DEFAULT_CONFIG, **cfg}
+        merged = {**DEFAULT_CONFIG, **cfg}
     except Exception:
-        return dict(DEFAULT_CONFIG)
+        merged = dict(DEFAULT_CONFIG)
+    if merged.get("cli_preset") == "agy_full":
+        merged["cli_preset"] = "agy_auto"
+    cur_sp = (merged.get("skill_path") or "").strip()
+    if not cur_sp or not Path(cur_sp).is_dir():
+        bundled = _detect_bundled_skill_path()
+        if bundled:
+            merged["skill_path"] = bundled
+    return merged
 
 
 def save_config(updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -1963,3 +1978,29 @@ def sync_artifact_ocr_files(tree_id: str, person_xref: str) -> int:
     finally:
         conn.close()
     return updated
+
+
+def cleanup_stale_running_runs() -> int:
+    """On app startup, mark any leftover 'running' agent runs from previous sessions as 'stopped'."""
+    ensure_dirs()
+    now = datetime.now().isoformat(timespec="seconds")
+    total = 0
+    if not TREES_DIR.is_dir():
+        return 0
+    for tdir in TREES_DIR.iterdir():
+        if not tdir.is_dir() or not (tdir / "tree.db").is_file():
+            continue
+        try:
+            conn = _connect_tree_db(tdir)
+            try:
+                cur = conn.execute(
+                    "UPDATE agent_runs SET status = 'stopped', finished_at = ?, exit_code = -1 WHERE status = 'running'",
+                    (now,),
+                )
+                total += cur.rowcount or 0
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    return total

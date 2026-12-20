@@ -47,6 +47,13 @@ jobs:
             --hidden-import webview.platforms.edgechromium `
             desktop.py
 
+      - name: Bundle ex-ussr-kinship-research skill (MIT)
+        run: |
+          if (Test-Path "skills\ex-ussr-kinship-research") { Remove-Item -Recurse -Force "skills\ex-ussr-kinship-research" }
+          New-Item -ItemType Directory -Force -Path "skills" | Out-Null
+          git clone --depth 1 https://github.com/DenisSergeevitch/ex-ussr-kinship-research.git "skills\ex-ussr-kinship-research"
+          if (Test-Path "skills\ex-ussr-kinship-research\.git") { Remove-Item -Recurse -Force "skills\ex-ussr-kinship-research\.git" }
+
       - name: Build RootTrace_Setup.exe with Inno Setup
         run: |
           choco install innosetup -y --no-progress

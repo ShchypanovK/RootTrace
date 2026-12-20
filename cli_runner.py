@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shlex
+import shutil
 import subprocess
 import threading
 import uuid
@@ -34,27 +36,58 @@ OCR_ABLE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tif
 
 
 CLI_PRESETS: Dict[str, Dict[str, str]] = {
-    "agy_full": {
-        "label": "Antigravity CLI (agy — live stream, без запросов разрешений)",
-        "template": 'agy --dangerously-skip-permissions --output-format stream-json {add_dir_flag} -p "{prompt_file_instruction}"',
-    },
     "agy_auto": {
         "label": "Antigravity CLI (agy — live stream, auto)",
         "template": 'agy --mode=auto --output-format stream-json {add_dir_flag} -p "{prompt_file_instruction}"',
     },
+    "codex": {
+        "label": "Codex CLI / ChatGPT (codex — вхід через ChatGPT або API)",
+        "template": 'codex exec --skip-git-repo-check --sandbox workspace-write -c "sandbox_workspace_write.network_access=true" "{prompt_file_instruction}"',
+    },
     "claude": {
-        "label": "Claude Code CLI (live stream)",
+        "label": "Claude Code CLI (claude — live stream)",
         "template": 'claude --output-format stream-json --verbose -p "{prompt_file_instruction}"',
     },
-    "codex": {
-        "label": "Codex CLI",
-        "template": 'codex exec "{prompt_file_instruction}"',
-    },
     "custom": {
-        "label": "Своя команда",
-        "template": 'agy --dangerously-skip-permissions --output-format stream-json {add_dir_flag} -p "{prompt_file_instruction}"',
+        "label": "Власна команда (Custom CLI)",
+        "template": 'agy --mode=auto --output-format stream-json {add_dir_flag} -p "{prompt_file_instruction}"',
     },
 }
+
+
+def extract_cli_executable(template: str) -> str:
+    """Return the first executable token from a CLI command template."""
+    s = (template or "").strip()
+    if not s:
+        return ""
+    try:
+        tokens = shlex.split(s, posix=(platform.system() != "Windows"))
+        if tokens:
+            return tokens[0].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return s.split()[0].strip().strip('"').strip("'")
+
+
+def check_cli_available(custom_command: str = "") -> Dict[str, Any]:
+    """Check whether the configured CLI executable is installed and reachable in PATH."""
+    cfg = load_config()
+    template = (custom_command or cfg.get("cli_command_template") or CLI_PRESETS["agy_auto"]["template"]).strip()
+    exe = extract_cli_executable(template)
+    resolved = ""
+    if exe:
+        found = shutil.which(exe)
+        if found:
+            resolved = found
+        elif Path(exe).is_file():
+            resolved = str(Path(exe).resolve())
+    installed = [name for name in ("agy", "codex", "claude") if shutil.which(name)]
+    return {
+        "ok": bool(resolved),
+        "executable": exe,
+        "resolved_path": resolved,
+        "installed": installed,
+    }
 
 
 def _ts() -> str:
@@ -345,18 +378,65 @@ def build_case_prompt(
         if p.get("notes"):
             lines += ["", "## Семейные заметки из GEDCOM (учитывать как устное свидетельство)", p["notes"]]
 
-    if detail["artifacts"]:
-        lines += [
-            "",
-            "## Уже сохранённые артефакты, сканы и расшифровки по этому делу",
-            "- Если ниже есть локальные файлы в `uploads/` или готовые расшифровки документов, **обязательно изучи их в первую очередь** и используй извлечённые даты, приходы, отчества, имена свидетелей и архивные шифры для уточнения поиска.",
-        ]
-        for a in detail["artifacts"]:
-            loc = a.get("file_rel_path") or a.get("source_url") or "без ссылки"
-            lines.append(f"- [{a['status']}] **{a['title']}** ({a['artifact_type']}) — `{loc}`")
-            if a.get("ocr_text"):
-                snippet = " ".join(str(a["ocr_text"]).split())[:1200]
-                lines.append(f"  - Расшифровка документа: {snippet}")
+    if is_lineage and lineage_items:
+        branch_art_sections: List[str] = []
+        seen_xrefs: set = set()
+        for item in lineage_items:
+            ixref = item["xref"]
+            if ixref in seen_xrefs:
+                continue
+            seen_xrefs.add(ixref)
+            try:
+                sync_artifact_ocr_files(tree_id, ixref)
+                idetail = detail if ixref == person_xref else get_person_detail(tree_id, ixref)
+            except Exception:
+                continue
+            iarts = idetail.get("artifacts") or []
+            if not iarts:
+                continue
+            icdir = get_case_dir(tree_id, ixref)
+            branch_art_sections.append(
+                f"### [{item.get('relation_label') or 'Персона'}] {item.get('full_name') or ixref} (`{ixref}`)"
+            )
+            for a in iarts:
+                rel = (a.get("file_rel_path") or "").strip()
+                if rel:
+                    loc = rel if ixref == person_xref else str((icdir / rel).resolve())
+                else:
+                    loc = a.get("source_url") or "без ссылки"
+                branch_art_sections.append(
+                    f"- [{a['status']}] **{a['title']}** ({a['artifact_type']}) — `{loc}`"
+                )
+                if a.get("notes"):
+                    note_sn = " ".join(str(a["notes"]).split())[:300]
+                    branch_art_sections.append(f"  - Заметка: {note_sn}")
+                if a.get("ocr_text"):
+                    snippet = " ".join(str(a["ocr_text"]).split())[:2000]
+                    branch_art_sections.append(f"  - Расшифровка документа: {snippet}")
+        if branch_art_sections:
+            lines += [
+                "",
+                "## Уже сохранённые документы, сканы и расшифровки по всей исследуемой ветке",
+                "- **ПЕРВЫЙ ШАГ (ОБЯЗАТЕЛЬНО):** перед поиском в онлайн-архивах внимательно изучи все имеющиеся документы и расшифровки по всем персонам этой ветки ниже. Используй извлечённые из них даты, места, приходы, отчества, имена свидетелей и архивные шифры для уточнения поиска и проверки родственных связей между поколениями.",
+            ] + branch_art_sections
+    else:
+        try:
+            sync_artifact_ocr_files(tree_id, person_xref)
+            detail = get_person_detail(tree_id, person_xref)
+        except Exception:
+            pass
+        if detail["artifacts"]:
+            lines += [
+                "",
+                "## Уже сохранённые артефакты, сканы и расшифровки по этому делу",
+                "- Если ниже есть локальные файлы в `uploads/` или готовые расшифровки документов, **обязательно изучи их в первую очередь** и используй извлечённые даты, приходы, отчества, имена свидетелей и архивные шифры для уточнения поиска.",
+            ]
+            for a in detail["artifacts"]:
+                loc = a.get("file_rel_path") or a.get("source_url") or "без ссылки"
+                lines.append(f"- [{a['status']}] **{a['title']}** ({a['artifact_type']}) — `{loc}`")
+                if a.get("ocr_text"):
+                    snippet = " ".join(str(a["ocr_text"]).split())[:2000]
+                    lines.append(f"  - Расшифровка документа: {snippet}")
 
     if detail["search_logs"]:
         lines += ["", "## Уже проверенные базы (не дублировать без новых зацепок)"]
@@ -402,7 +482,7 @@ def build_case_prompt(
         "",
         "## Ожидаемый результат",
         "1. Проверить все релевантные открытые и транскрибированные базы из списка выше (включая Яндекс Архивы, Великія описи, НашиПредки, ВГД, Familio, Archival.name, PRA.in.ua, Ridni, Geneteka, Szukaj w Archiwach, BaSIA, JRI-Poland, Arolsen Archives, СВРТ, Духовенство РПЦ, Toldot — согласно географии дела).",
-        "2. **Кликабельные ссылки на КАЖДУЮ найденную запись (ОБЯЗАТЕЛЬНО):** везде в `report.html` и `final-report.md`, где упоминается конкретная найденная запись, индекс, скан или акт (например: *Ignacy, брак 1893, akt 45, par. Izbica Kujawska* или *индекс Geneteka, акт смерти 1899 № 39*), **делай саму запись кликабельной ссылкой** (`<a href=\"URL\" target=\"_blank\" rel=\"noopener\">...</a>` в HTML и `[текст](URL)` в Markdown) или ставь прямую кликабельную ссылку сразу рядом с записью (`🔗 источник`). Приоритет: прямая ссылка на запись/скан → ссылка на конкретный акт/дело/страницу прихода → ссылка на точный поисковый запрос в базе. Никогда не выдумывай несуществующие URL.",
+        "2. **Кликабельные ссылки на КАЖДУЮ найденную запись (СТРОГО БЕЗ ГЛАВНЫХ СТРАНИЦ):** везде в `report.html` и `final-report.md`, где упоминается конкретная найденная запись, ветка форума, статья Викитеки, индекс, скан или акт, ставь в `href` **ТОЛЬКО точный глубокий URL** конкретной страницы/поста/акта, реально полученный из поиска или открытой страницы (например `https://forum.vgd.ru/post/...` или `https://uk.wikisource.org/wiki/Архів:...`). **СТРОГО ЗАПРЕЩЕНО** подставлять ссылку на главную страницу/корень домена (`https://forum.vgd.ru/`, `https://uk.wikisource.org/`, `https://pamyat-naroda.ru/` и т.п.) под видом ссылки на конкретную запись! Если точный глубокий URL не сохранился — вместо корня сайта ставь точную поисковую ссылку с запросом (например `https://www.google.com/search?q=site:forum.vgd.ru+%22Фамилия%22+%22Город%22`) либо пиши обычным текстом без ссылки с пометкой *(прямой URL не получен)*. Никогда не выдумывай несуществующие URL.",
         "3. Сохранить найденные сканы/фото в `uploads/` и сформировать `report.html` (и `final-report.md`) с кликабельными ссылками и архивными шифрами.",
         "4. Если для продолжения нужен запрос в архив — подготовить готовый черновик письма в папке `requests/` (для епархиальных архивов Польши, например Archiwum Diecezjalne we Włocławku, проверяй шифры дел в их онлайн-каталоге и указывай точный e-mail архива).",
         "5. **Структурированный итог `search_summary.json` (ОБЯЗАТЕЛЬНО):** в конце работы сохрани в текущей папке дела файл `search_summary.json` в UTF-8 со следующей структурой (чтобы KinshipDesk автоматически заполнил «Журнал проверок», чек-лист «Что внести в древо» и кэш приходов/архивов):",
@@ -456,6 +536,62 @@ def _find_unrecognized_artifacts(tree_id: str, person_xref: str, cdir: Path) -> 
         fp = cdir / rel
         if fp.is_file() and fp.suffix.lower() in OCR_ABLE_EXTS:
             pending.append(art)
+    return pending
+
+
+def _collect_scope_targets(
+    tree_id: str,
+    person_xref: str,
+    scope_mode: str = "single",
+    generations: int = 1,
+    surname_filter: str = "",
+    hide_living: bool = True,
+) -> List[Dict[str, Any]]:
+    """Return all person records covered by the current search scope (1 person or full ancestor branch)."""
+    if scope_mode == "lineage" and generations >= 1:
+        items = get_ancestor_lineage(
+            tree_id=tree_id,
+            person_xref=person_xref,
+            generations=generations,
+            surname_filter=surname_filter,
+            hide_living=hide_living,
+        )
+        if items:
+            return items
+    detail = get_person_detail(tree_id, person_xref)
+    person = dict(detail["person"])
+    person.setdefault("relation_label", "Исходная персона")
+    return [person]
+
+
+def _find_unrecognized_artifacts_for_scope(
+    tree_id: str,
+    targets: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Collect unrecognized local document scans/PDFs across all persons in the search scope."""
+    pending: List[Dict[str, Any]] = []
+    seen_keys: set = set()
+    for target in targets:
+        owner_xref = target.get("xref") or ""
+        if not owner_xref:
+            continue
+        owner_cdir = get_case_dir(tree_id, owner_xref)
+        try:
+            arts = _find_unrecognized_artifacts(tree_id, owner_xref, owner_cdir)
+        except Exception:
+            arts = []
+        for art in arts:
+            dedup_key = (owner_xref, art.get("id") or art.get("file_rel_path") or "")
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            pending.append({
+                "owner_xref": owner_xref,
+                "owner_name": target.get("full_name") or owner_xref,
+                "owner_relation": target.get("relation_label") or "",
+                "owner_cdir": owner_cdir,
+                "artifact": art,
+            })
     return pending
 
 
@@ -514,12 +650,21 @@ def start_cli_run(
     lang = cfg.get("language", "uk")
     cdir = get_case_dir(tree_id, person_xref)
 
+    is_lineage = scope_mode == "lineage" and generations >= 1
     pending_ocr: List[Dict[str, Any]] = []
     if quick_test:
         prompt_text = "CLI connection test: reply with one line 'READY' and print the current working directory."
         instruction = prompt_text
     else:
-        pending_ocr = _find_unrecognized_artifacts(tree_id, person_xref, cdir)
+        scope_targets = _collect_scope_targets(
+            tree_id=tree_id,
+            person_xref=person_xref,
+            scope_mode=scope_mode,
+            generations=generations,
+            surname_filter=surname_filter,
+            hide_living=hide_living,
+        )
+        pending_ocr = _find_unrecognized_artifacts_for_scope(tree_id, scope_targets)
         prompt_text = build_case_prompt(
             tree_id,
             person_xref,
@@ -536,7 +681,7 @@ def start_cli_run(
     if not quick_test:
         prompt_path.write_text(prompt_text, encoding="utf-8")
 
-    template = (custom_command or cfg.get("cli_command_template") or CLI_PRESETS["agy_full"]["template"]).strip()
+    template = (custom_command or cfg.get("cli_command_template") or CLI_PRESETS["agy_auto"]["template"]).strip()
     cmd_str = _expand_command(template, prompt_path, cdir, skill_path, instruction)
 
     run_id = f"run_{uuid.uuid4().hex[:8]}"
@@ -554,11 +699,19 @@ def start_cli_run(
     )
     ocr_notice = ""
     if pending_ocr:
-        ocr_notice = (
-            f"Auto-OCR: {len(pending_ocr)} unrecognized file(s) will be transcribed before search.\n"
-            if lang == "en"
-            else f"Авто-OCR: знайдено {len(pending_ocr)} нерозпізнаних файлів — спочатку розшифруємо документи, потім запустимо пошук.\n"
-        )
+        owners_cnt = len({item["owner_xref"] for item in pending_ocr})
+        if is_lineage:
+            ocr_notice = (
+                f"Branch Auto-OCR: {len(pending_ocr)} unrecognized document(s) across {owners_cnt} person(s) in this branch will be transcribed before search.\n"
+                if lang == "en"
+                else f"Авто-OCR по гілці: знайдено {len(pending_ocr)} нерозпізнаних документів у {owners_cnt} персон(и) — спочатку розшифруємо документи гілки, потім запустимо пошук.\n"
+            )
+        else:
+            ocr_notice = (
+                f"Auto-OCR: {len(pending_ocr)} unrecognized document(s) will be transcribed before search.\n"
+                if lang == "en"
+                else f"Авто-OCR: знайдено {len(pending_ocr)} нерозпізнаних документів — спочатку розшифруємо документи, потім запустимо пошук.\n"
+            )
     log_path.write_text(
         f"[{datetime.now().isoformat(timespec='seconds')}] {mode_label}\n"
         f"{ocr_notice}"
@@ -585,37 +738,46 @@ def start_cli_run(
         exit_code: Optional[int] = None
         status = "completed"
         try:
-            # Stage 1 (optional): Auto-OCR any unrecognized local images/PDFs before search
+            # Stage 1 (optional): Auto-OCR any unrecognized local document scans/PDFs across the search scope
             if pending_ocr and not quick_test:
+                owners_cnt = len({item["owner_xref"] for item in pending_ocr})
                 with log_path.open("a", encoding="utf-8", errors="replace") as lf:
                     if lang == "en":
-                        lf.write(f"\n=== STAGE 1/2: AUTO-OCR OF ATTACHED DOCUMENTS ({len(pending_ocr)}) ===\n")
+                        scope_txt = f" ({len(pending_ocr)} doc(s) across {owners_cnt} person(s))" if is_lineage else f" ({len(pending_ocr)})"
+                        lf.write(f"\n=== STAGE 1/2: AUTO-OCR OF ATTACHED DOCUMENTS{scope_txt} ===\n")
                     else:
-                        lf.write(f"\n=== ЕТАП 1/2: АВТОМАТИЧНЕ РОЗПІЗНАВАННЯ ДОКУМЕНТІВ ({len(pending_ocr)} шт.) ===\n")
+                        scope_txt = f" ({len(pending_ocr)} док. у {owners_cnt} персон(и) гілки)" if is_lineage else f" ({len(pending_ocr)} шт.)"
+                        lf.write(f"\n=== ЕТАП 1/2: АВТОМАТИЧНЕ РОЗПІЗНАВАННЯ ДОКУМЕНТІВ{scope_txt} ===\n")
 
                 ocr_instruction = "Прочитай и выполни задание по распознаванию документа из файла task_ocr_prompt.md в текущей папке."
-                ocr_prompt_path = cdir / "task_ocr_prompt.md"
 
-                for idx, art in enumerate(pending_ocr, 1):
+                for idx, item in enumerate(pending_ocr, 1):
                     with PROCS_LOCK:
                         if run_id in STOPPED_RUNS:
                             status = "stopped"
                             exit_code = -1
                             return
+                    owner_xref = item["owner_xref"]
+                    owner_name = item["owner_name"]
+                    owner_cdir = item["owner_cdir"]
+                    art = item["artifact"]
                     art_title = art.get("title") or art.get("file_rel_path") or f"#{idx}"
+                    label = f"{owner_name} — {art_title}" if is_lineage else art_title
                     with log_path.open("a", encoding="utf-8", errors="replace") as lf:
                         if lang == "en":
-                            lf.write(f"\n[{_ts()}] OCR {idx}/{len(pending_ocr)}: {art_title}\n")
+                            lf.write(f"\n[{_ts()}] OCR {idx}/{len(pending_ocr)}: {label}\n")
                         else:
-                            lf.write(f"\n[{_ts()}] Розпізнавання {idx}/{len(pending_ocr)}: {art_title}\n")
+                            lf.write(f"\n[{_ts()}] Розпізнавання {idx}/{len(pending_ocr)}: {label}\n")
 
-                    ocr_prompt_text = build_ocr_prompt(tree_id, person_xref, art)
+                    ocr_prompt_path = owner_cdir / "task_ocr_prompt.md"
+                    ocr_prompt_text = build_ocr_prompt(tree_id, owner_xref, art)
                     ocr_prompt_path.write_text(ocr_prompt_text, encoding="utf-8")
-                    ocr_cmd_str = _expand_command(template, ocr_prompt_path, cdir, skill_path, ocr_instruction)
-                    ocr_code = _run_subprocess_streaming(run_id, ocr_cmd_str, cdir, log_path, raw_log_path)
+                    ocr_cmd_str = _expand_command(template, ocr_prompt_path, owner_cdir, skill_path, ocr_instruction)
+                    ocr_code = _run_subprocess_streaming(run_id, ocr_cmd_str, owner_cdir, log_path, raw_log_path)
 
                     try:
-                        sync_artifact_ocr_files(tree_id, person_xref)
+                        sync_artifact_ocr_files(tree_id, owner_xref)
+                        ingest_case_summary(tree_id, owner_xref)
                     except Exception:
                         pass
 
@@ -628,9 +790,9 @@ def start_cli_run(
                     if ocr_code != 0:
                         with log_path.open("a", encoding="utf-8", errors="replace") as lf:
                             if lang == "en":
-                                lf.write(f"\n[OCR warning: exit code {ocr_code} for {art_title}, continuing]\n")
+                                lf.write(f"\n[OCR warning: exit code {ocr_code} for {label}, continuing]\n")
                             else:
-                                lf.write(f"\n[Попередження OCR: код {ocr_code} для {art_title}, продовжуємо]\n")
+                                lf.write(f"\n[Попередження OCR: код {ocr_code} для {label}, продовжуємо]\n")
 
                 # Rebuild main search prompt so newly recognized OCR texts are included!
                 enriched_prompt = build_case_prompt(
@@ -699,9 +861,11 @@ def stop_cli_run(tree_id: str, run_id: str) -> bool:
             )
         else:
             proc.terminate()
+    try:
         update_agent_run(tree_id, run_id, status="stopped", exit_code=-1)
         return True
-    return False
+    except Exception:
+        return False
 
 
 
@@ -772,7 +936,7 @@ def start_ocr_run(tree_id: str, person_xref: str, artifact_id: str) -> Dict[str,
     prompt_path.write_text(prompt_text, encoding="utf-8")
 
     instruction = "Прочитай и выполни задание по распознаванию документа из файла task_ocr_prompt.md в текущей папке."
-    template = (cfg.get("cli_command_template") or CLI_PRESETS["agy_full"]["template"]).strip()
+    template = (cfg.get("cli_command_template") or CLI_PRESETS["agy_auto"]["template"]).strip()
     cmd_str = _expand_command(template, prompt_path, cdir, skill_path, instruction)
 
     run_id = f"run_{uuid.uuid4().hex[:8]}"
