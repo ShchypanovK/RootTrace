@@ -11,7 +11,7 @@
 
 RootTrace gathers everything typically scattered across dozens of browser tabs, scan folders, and notes into one calm local desktop window — powered by your local CLI AI agent (`agy` or custom CLI).
 
-You can siample download a latest  version of RootTrace by clicking [Version 1.0.3](https://github.com/ShchypanovK/RootTrace/releases/download/v1.0.2/RootTrace_Setup.exe)
+You can siample download a latest  version of RootTrace by clicking [Version 1.0.3](https://github.com/ShchypanovK/RootTrace/releases/download/v1.0.3/RootTrace_Setup.exe)
 
 ### Key Features
 - **Local-First & Private:** All GEDCOM trees, standalone person dossiers, scans, OCR transcripts, and SQLite databases live strictly on your PC inside `data/`. Multiple trees and standalone persons are completely isolated. Potentially living relatives are masked in agent prompts by default.
@@ -44,7 +44,7 @@ You can siample download a latest  version of RootTrace by clicking [Version 1.0
 
 **RootTrace** — локальна настільна програма для архівної генеалогії (Україна, Галичина, Польща, єврейські фонди, Австро-Угорщина та колишня РІ/СРСР).
 
-Ви маєте мождивість просто скачати останню версії RootTrace за посиланням [Version 1.0.3](https://github.com/ShchypanovK/RootTrace/releases/download/v1.0.2/RootTrace_Setup.exe)
+Ви маєте мождивість просто скачати останню версії RootTrace за посиланням [Version 1.0.3](https://github.com/ShchypanovK/RootTrace/releases/download/v1.0.3/RootTrace_Setup.exe)
 
 ### Основні можливості
 - **Повна приватність (Local-First):** усі дерева, фото, PDF, розшифровки та бази даних SQLite зберігаються виключно у вашій папці `data/`. Кілька GEDCOM-дерев і окремі персони повністю ізольовані. Потенційно живі родичі автоматично маскуються в запитах до агента.
