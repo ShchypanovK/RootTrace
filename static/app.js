@@ -1459,11 +1459,93 @@ function startPolling(runId) {
   }, 1000);
 }
 
+let _cliInstallTarget = "";
+let _cliInstallTimer = null;
+
+async function refreshSettingsCliStatus() {
+  const badge = $("cfgCliStatusBadge");
+  const btn = $("btnSettingsCliInstall");
+  const cmd = ($("cfgCommand") && $("cfgCommand").value) || "";
+  if (!badge || !btn) return;
+  try {
+    const chk = await api(`/api/cli-check?cmd=${encodeURIComponent(cmd)}`);
+    _cliInstallTarget = chk.install_target || "";
+    if (chk.ok) {
+      badge.textContent = t("cliStatusOk").replace("{exe}", chk.executable || "");
+      btn.classList.add("hidden");
+    } else {
+      badge.textContent = t("cliStatusMissing").replace("{exe}", chk.executable || "");
+      if (chk.auto_install_supported) btn.classList.remove("hidden");
+      else btn.classList.add("hidden");
+    }
+  } catch {
+    badge.textContent = "";
+    btn.classList.add("hidden");
+  }
+}
+
+async function runOneClickCliInstall(target, logEl, btnEl) {
+  if (!target) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = t("cliInstalling");
+  }
+  if (logEl) {
+    logEl.classList.remove("hidden");
+    logEl.textContent = t("cliInstalling");
+  }
+  try {
+    await api("/api/cli-install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target }),
+    });
+    if (_cliInstallTimer) clearInterval(_cliInstallTimer);
+    _cliInstallTimer = setInterval(async () => {
+      try {
+        const st = await api("/api/cli-install/status");
+        if (logEl && Array.isArray(st.log)) {
+          logEl.textContent = st.log.join("\n");
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+        if (!st.running) {
+          clearInterval(_cliInstallTimer);
+          _cliInstallTimer = null;
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = t("btnCliInstall");
+          }
+          if (st.status === "completed") {
+            if (logEl) logEl.textContent += "\n" + t("cliInstallDone");
+            refreshSettingsCliStatus();
+          } else if (st.status === "failed") {
+            if (logEl) logEl.textContent += "\n" + t("cliInstallFail").replace("{err}", st.error || "");
+          }
+        }
+      } catch {
+        clearInterval(_cliInstallTimer);
+        _cliInstallTimer = null;
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = t("btnCliInstall");
+        }
+      }
+    }, 1200);
+  } catch (err) {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = t("btnCliInstall");
+    }
+    if (logEl) logEl.textContent = t("cliInstallFail").replace("{err}", err.message || err);
+  }
+}
+
 async function ensureCliReady() {
   try {
     const chk = await api("/api/cli-check");
     if (chk.ok) return true;
     const exe = chk.executable || "agy";
+    _cliInstallTarget = chk.install_target || "";
     $("cliMissingBody").textContent = t("cliMissingText").replace("{exe}", exe);
     if (chk.installed && chk.installed.length) {
       $("cliMissingInstalled").textContent =
@@ -1471,11 +1553,41 @@ async function ensureCliReady() {
     } else {
       $("cliMissingInstalled").textContent = t("cliMissingTip");
     }
+    const instBtn = $("btnCliMissingInstall");
+    const logEl = $("cliInstallLog");
+    if (logEl) {
+      logEl.classList.add("hidden");
+      logEl.textContent = "";
+    }
+    if (instBtn) {
+      if (chk.auto_install_supported) instBtn.classList.remove("hidden");
+      else instBtn.classList.add("hidden");
+    }
     $("modalCliMissing").classList.remove("hidden");
     return false;
   } catch {
     return true;
   }
+}
+
+if ($("btnCliMissingInstall")) {
+  $("btnCliMissingInstall").addEventListener("click", () => {
+    runOneClickCliInstall(_cliInstallTarget, $("cliInstallLog"), $("btnCliMissingInstall"));
+  });
+}
+if ($("btnSettingsCliInstall")) {
+  $("btnSettingsCliInstall").addEventListener("click", () => {
+    runOneClickCliInstall(_cliInstallTarget, $("settingsCliInstallLog"), $("btnSettingsCliInstall"));
+  });
+}
+if ($("cfgPreset")) {
+  $("cfgPreset").addEventListener("change", () => setTimeout(refreshSettingsCliStatus, 50));
+}
+if ($("cfgCommand")) {
+  $("cfgCommand").addEventListener("blur", () => refreshSettingsCliStatus());
+}
+if ($("btnOpenSettings")) {
+  $("btnOpenSettings").addEventListener("click", () => setTimeout(refreshSettingsCliStatus, 100));
 }
 
 $("btnCliMissingSettings").addEventListener("click", () => {

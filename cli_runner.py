@@ -69,8 +69,99 @@ def extract_cli_executable(template: str) -> str:
     return s.split()[0].strip().strip('"').strip("'")
 
 
+INSTALLABLE_CLIS: Dict[str, Dict[str, Any]] = {
+    "codex": {
+        "package": "@openai/codex",
+        "login_cmd": ["codex", "login"],
+        "label": "Codex CLI / ChatGPT",
+    },
+    "claude": {
+        "package": "@anthropic-ai/claude-code",
+        "login_cmd": ["claude"],
+        "label": "Claude Code CLI",
+    },
+}
+
+INSTALL_LOCK = threading.Lock()
+INSTALL_STATE: Dict[str, Any] = {
+    "running": False,
+    "target": "",
+    "status": "idle",
+    "error": "",
+    "log": [],
+}
+
+
+def refresh_windows_path() -> str:
+    """Reload Machine + User PATH from Windows Registry so newly installed CLIs are found without restart."""
+    if platform.system() != "Windows":
+        return os.environ.get("PATH", "")
+    parts: List[str] = []
+    try:
+        import winreg  # type: ignore
+
+        for hive, subkey in (
+            (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+            (winreg.HKEY_CURRENT_USER, r"Environment"),
+        ):
+            try:
+                with winreg.OpenKey(hive, subkey) as k:
+                    val, _ = winreg.QueryValueEx(k, "Path")
+                    if val:
+                        parts.extend(p.strip() for p in os.path.expandvars(str(val)).split(";") if p.strip())
+            except Exception:
+                pass
+    except Exception:
+        pass
+    # Add common Node.js / npm global locations as a safety net
+    for extra in (
+        os.path.expandvars(r"%ProgramFiles%\nodejs"),
+        os.path.expandvars(r"%APPDATA%\npm"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps"),
+    ):
+        if extra and Path(extra).is_dir():
+            parts.append(extra)
+    cur = os.environ.get("PATH", "")
+    for p in cur.split(";"):
+        if p.strip():
+            parts.append(p.strip())
+    dedup: List[str] = []
+    seen = set()
+    for p in parts:
+        key = p.lower().rstrip("\\")
+        if key and key not in seen:
+            seen.add(key)
+            dedup.append(p)
+    merged = ";".join(dedup)
+    os.environ["PATH"] = merged
+    return merged
+
+
+def _find_npm_executable() -> Optional[str]:
+    refresh_windows_path()
+    for candidate in ("npm.cmd", "npm"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    for fallback in (
+        Path(os.path.expandvars(r"%ProgramFiles%\nodejs\npm.cmd")),
+        Path(os.path.expandvars(r"%ProgramFiles(x86)%\nodejs\npm.cmd")),
+    ):
+        if fallback.is_file():
+            return str(fallback)
+    return None
+
+
+def _resolve_cli_target(exe: str) -> str:
+    base = Path(exe or "").stem.lower()
+    if base in INSTALLABLE_CLIS:
+        return base
+    return ""
+
+
 def check_cli_available(custom_command: str = "") -> Dict[str, Any]:
     """Check whether the configured CLI executable is installed and reachable in PATH."""
+    refresh_windows_path()
     cfg = load_config()
     template = (custom_command or cfg.get("cli_command_template") or CLI_PRESETS["agy_auto"]["template"]).strip()
     exe = extract_cli_executable(template)
@@ -82,12 +173,130 @@ def check_cli_available(custom_command: str = "") -> Dict[str, Any]:
         elif Path(exe).is_file():
             resolved = str(Path(exe).resolve())
     installed = [name for name in ("agy", "codex", "claude") if shutil.which(name)]
+    install_target = _resolve_cli_target(exe)
     return {
         "ok": bool(resolved),
         "executable": exe,
         "resolved_path": resolved,
         "installed": installed,
+        "install_target": install_target,
+        "auto_install_supported": bool(install_target),
     }
+
+
+def _append_install_log(line: str) -> None:
+    clean = str(line).rstrip("\r\n")
+    if not clean:
+        return
+    with INSTALL_LOCK:
+        INSTALL_STATE["log"].append(clean)
+        if len(INSTALL_STATE["log"]) > 200:
+            INSTALL_STATE["log"] = INSTALL_STATE["log"][-200:]
+
+
+def get_cli_install_status() -> Dict[str, Any]:
+    with INSTALL_LOCK:
+        return {
+            "running": INSTALL_STATE["running"],
+            "target": INSTALL_STATE["target"],
+            "status": INSTALL_STATE["status"],
+            "error": INSTALL_STATE["error"],
+            "log": list(INSTALL_STATE["log"]),
+        }
+
+
+def start_cli_install(target: str) -> Dict[str, Any]:
+    """Install Node.js LTS (if missing) + Codex/Claude CLI globally, then launch browser login."""
+    tgt = (target or "").strip().lower()
+    if tgt not in INSTALLABLE_CLIS:
+        raise ValueError(f"Auto-install is not supported for '{target}'.")
+    if platform.system() != "Windows":
+        raise RuntimeError("Automatic installation is currently supported on Windows only.")
+
+    with INSTALL_LOCK:
+        if INSTALL_STATE["running"]:
+            return get_cli_install_status()
+        INSTALL_STATE["running"] = True
+        INSTALL_STATE["target"] = tgt
+        INSTALL_STATE["status"] = "running"
+        INSTALL_STATE["error"] = ""
+        INSTALL_STATE["log"] = [f"[{_ts()}] Starting setup for {INSTALLABLE_CLIS[tgt]['label']}..."]
+
+    spec = INSTALLABLE_CLIS[tgt]
+
+    def _worker() -> None:
+        try:
+            npm_exe = _find_npm_executable()
+            if not npm_exe:
+                _append_install_log(f"[{_ts()}] Node.js/npm not found. Installing OpenJS.NodeJS.LTS via winget...")
+                winget = shutil.which("winget")
+                if not winget:
+                    raise RuntimeError("winget not found on this Windows PC. Please install Node.js LTS from https://nodejs.org/")
+                r_node = subprocess.run(
+                    [
+                        winget, "install", "--id", "OpenJS.NodeJS.LTS",
+                        "-e", "--accept-source-agreements", "--accept-package-agreements",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                for line in (r_node.stdout or "").splitlines()[-10:]:
+                    _append_install_log(line)
+                if r_node.returncode != 0:
+                    raise RuntimeError(f"Node.js installation failed (code {r_node.returncode}).")
+                npm_exe = _find_npm_executable()
+                if not npm_exe:
+                    raise RuntimeError("Node.js installed, but npm was not found yet. Please restart RootTrace and try again.")
+                _append_install_log(f"[{_ts()}] Node.js/npm ready: {npm_exe}")
+
+            pkg = spec["package"]
+            _append_install_log(f"[{_ts()}] Running: npm install -g {pkg}")
+            proc = subprocess.Popen(
+                [npm_exe, "install", "-g", pkg],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                _append_install_log(line)
+            rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(f"npm install failed (exit code {rc}).")
+
+            refresh_windows_path()
+            cli_bin = shutil.which(tgt) or shutil.which(f"{tgt}.cmd")
+            if not cli_bin:
+                raise RuntimeError(f"Installed {pkg}, but '{tgt}' is still not in PATH. Please restart RootTrace.")
+
+            _append_install_log(f"[{_ts()}] Installed successfully: {cli_bin}")
+            _append_install_log(f"[{_ts()}] Opening login window in browser...")
+
+            login_cmd = [cli_bin] + spec["login_cmd"][1:]
+            creation = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+            subprocess.Popen(login_cmd, creationflags=creation)
+
+            with INSTALL_LOCK:
+                INSTALL_STATE["status"] = "completed"
+                INSTALL_STATE["error"] = ""
+            _append_install_log(f"[{_ts()}] Done! Complete sign-in in the browser window, then run Search.")
+        except Exception as exc:
+            _append_install_log(f"[{_ts()}] ERROR: {exc}")
+            with INSTALL_LOCK:
+                INSTALL_STATE["status"] = "failed"
+                INSTALL_STATE["error"] = str(exc)
+        finally:
+            with INSTALL_LOCK:
+                INSTALL_STATE["running"] = False
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return get_cli_install_status()
 
 
 def _ts() -> str:

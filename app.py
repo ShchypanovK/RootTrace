@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from updater import check_all_updates, check_app_update
-from cli_runner import CLI_PRESETS, build_case_prompt, check_cli_available, start_cli_run, start_ocr_run, stop_cli_run
+from cli_runner import CLI_PRESETS, build_case_prompt, check_cli_available, get_cli_install_status, start_cli_install, start_cli_run, start_ocr_run, stop_cli_run
 from geo_and_translit import build_routed_databases
 from report_export import (
     export_tree_gedcom_with_notes,
@@ -75,7 +75,7 @@ ensure_dirs()
 ensure_standalone_workspace()
 cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.0.3")
+app = FastAPI(title="RootTrace", version="1.0.4")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -212,8 +212,27 @@ def api_save_config(body: ConfigBody):
 
 
 @app.get("/api/cli-check")
-def api_cli_check():
-    return check_cli_available()
+def api_cli_check(cmd: str = Query("")):
+    return check_cli_available(cmd)
+
+
+class CliInstallBody(BaseModel):
+    target: str
+
+
+@app.post("/api/cli-install")
+def api_cli_install(body: CliInstallBody):
+    try:
+        return start_cli_install(body.target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=501, detail=str(exc))
+
+
+@app.get("/api/cli-install/status")
+def api_cli_install_status():
+    return get_cli_install_status()
 
 
 # ---------------- Isolated GEDCOM Trees ----------------
