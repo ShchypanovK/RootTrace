@@ -2713,9 +2713,20 @@ if ($("btnDownloadUpdate")) {
   $("btnDownloadUpdate").addEventListener("click", runSilentAppUpdate);
 }
 
+function syncDisplayedVersion(ver) {
+  if (!ver) return;
+  const vTag = `v${String(ver).replace(/^v/i, "")}`;
+  const el = document.querySelector(".brand .version");
+  if (el) el.textContent = `${vTag} · Multi-GEDCOM + Live CLI`;
+  if (document.title) {
+    document.title = document.title.replace(/v\d+\.\d+\.\d+/i, vTag);
+  }
+}
+
 async function checkAppUpdateOnStartup() {
   try {
     const res = await api("/api/updates/app");
+    if (res && res.current_version) syncDisplayedVersion(res.current_version);
     if (!res || !res.ok || !res.update_available || !res.latest_version) return;
     openUpdateModal(res);
   } catch (_) {
