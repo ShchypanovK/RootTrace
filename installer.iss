@@ -1,5 +1,5 @@
 #define MyAppName "RootTrace"
-#define MyAppVersion "1.0.5"
+#define MyAppVersion "1.0.6"
 #define MyAppPublisher "Shchypanov K."
 #define MyAppURL "https://github.com/ShchypanovK/RootTrace"
 #define MyAppExeName "RootTrace.exe"
@@ -24,6 +24,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
+CloseApplications=yes
 
 [Languages]
 Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"

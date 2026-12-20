@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import socket
 import sys
 import threading
 import time
 import traceback
+import urllib.request
 import webbrowser
 from pathlib import Path
+from typing import Any, Dict
+
+from updater import APP_VERSION
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -66,6 +71,87 @@ def _wait_for_server(timeout_sec: float = 15.0) -> bool:
     return False
 
 
+class DesktopApi:
+    """Exposed to JS as window.pywebview.api for native Save As dialogs."""
+
+    def __init__(self) -> None:
+        self._window = None
+
+    def set_window(self, win: Any) -> None:
+        self._window = win
+
+    def _ask_save_path(self, suggested_name: str, file_type: str) -> str:
+        import webview  # type: ignore
+
+        if not self._window:
+            return ""
+        safe_name = re.sub(r'[\\/:*?"<>|]+', "_", (suggested_name or "report").strip())
+        ft = (file_type or "pdf").lower().lstrip(".")
+        if not safe_name.lower().endswith(f".{ft}"):
+            safe_name = f"{safe_name}.{ft}"
+        if ft == "docx":
+            file_types = ("Microsoft Word (*.docx)", "All files (*.*)")
+        elif ft == "pdf":
+            file_types = ("PDF Document (*.pdf)", "All files (*.*)")
+        else:
+            file_types = ("All files (*.*)",)
+
+        save_mode = getattr(webview, "SAVE_DIALOG", None)
+        if save_mode is None and hasattr(webview, "FileDialog"):
+            save_mode = webview.FileDialog.SAVE
+
+        result = self._window.create_file_dialog(
+            save_mode,
+            directory=str(Path.home() / "Downloads"),
+            save_filename=safe_name,
+            file_types=file_types,
+        )
+        if not result:
+            return ""
+        if isinstance(result, (list, tuple)):
+            return str(result[0] or "")
+        return str(result)
+
+    def save_file_from_url(self, rel_or_abs_url: str, suggested_name: str = "report.pdf", file_type: str = "pdf") -> Dict[str, Any]:
+        try:
+            dest_str = self._ask_save_path(suggested_name, file_type)
+            if not dest_str:
+                return {"ok": False, "cancelled": True}
+            target_url = rel_or_abs_url if rel_or_abs_url.startswith("http") else f"{URL}{rel_or_abs_url}"
+            if not target_url.startswith(f"http://{HOST}:{PORT}/"):
+                return {"ok": False, "error": "Invalid local URL"}
+            with urllib.request.urlopen(target_url, timeout=60.0) as resp:
+                data = resp.read()
+            dest = Path(dest_str)
+            ft = (file_type or "pdf").lower().lstrip(".")
+            if dest.suffix.lower() != f".{ft}":
+                dest = dest.with_suffix(f".{ft}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            return {"ok": True, "path": str(dest), "filename": dest.name}
+        except Exception as exc:
+            _log(f"save_file_from_url error: {exc}")
+            return {"ok": False, "error": str(exc)}
+
+    def save_docx(self, title: str, content: str, suggested_name: str = "letter.docx") -> Dict[str, Any]:
+        try:
+            from report_export import text_to_docx_bytes
+
+            dest_str = self._ask_save_path(suggested_name, "docx")
+            if not dest_str:
+                return {"ok": False, "cancelled": True}
+            data = text_to_docx_bytes(title, content)
+            dest = Path(dest_str)
+            if dest.suffix.lower() != ".docx":
+                dest = dest.with_suffix(".docx")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            return {"ok": True, "path": str(dest), "filename": dest.name}
+        except Exception as exc:
+            _log(f"save_docx error: {exc}")
+            return {"ok": False, "error": str(exc)}
+
+
 _server_error: list[str] = []
 
 
@@ -85,7 +171,7 @@ def _run_server() -> None:
 def main() -> None:
     _fix_stdio_for_windowed()
     os.chdir(str(APP_ROOT))
-    _log(f"Launching RootTrace v1.0.3 (frozen={getattr(sys, 'frozen', False)}, root={APP_ROOT})")
+    _log(f"Launching RootTrace v{APP_VERSION} (frozen={getattr(sys, 'frozen', False)}, root={APP_ROOT})")
 
     server_thread = threading.Thread(target=_run_server, daemon=True)
     server_thread.start()
@@ -99,13 +185,16 @@ def main() -> None:
     try:
         import webview  # type: ignore
 
-        webview.create_window(
-            title="RootTrace v1.0.3",
+        api = DesktopApi()
+        win = webview.create_window(
+            title=f"RootTrace v{APP_VERSION}",
             url=URL,
             width=1360,
             height=860,
             min_size=(1024, 680),
+            js_api=api,
         )
+        api.set_window(win)
         webview.start()
     except Exception as exc:
         _log(f"pywebview unavailable ({exc}); opening default browser at {URL}")

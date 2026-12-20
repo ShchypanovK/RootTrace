@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>RootTrace v1.0.3 — Архівний пошук за GEDCOM</title>
-  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.0.5">
-  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.0.5">
-  <link rel="stylesheet" href="/static/style.css?v=1.0.5">
+  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.0.6">
+  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.0.6">
+  <link rel="stylesheet" href="/static/style.css?v=1.0.6">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -702,14 +702,20 @@
       <h3 data-i18n="modalUpdateTitle">🆕 Доступна нова версія RootTrace</h3>
       <p id="updateAvailableBody" style="font-size:13.5px; line-height:1.5; margin:10px 0 12px;"></p>
       <p class="hint" style="font-size:12.5px; line-height:1.45; margin:0 0 16px;" data-i18n="modalUpdateSafeHint">Рекомендуємо оновити програму — усі ваші дерева та файли в папці data/ збережуться.</p>
+      <div id="updateProgressWrap" class="hidden" style="margin:0 0 14px;">
+        <div style="height:8px; background:#e7decb; border-radius:999px; overflow:hidden; margin-bottom:6px;">
+          <div id="updateProgressBar" style="height:100%; width:0%; background:var(--accent); transition:width 0.2s ease;"></div>
+        </div>
+        <div id="updateProgressText" class="muted" style="font-size:12.5px;"></div>
+      </div>
       <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnUpdateLater">Пізніше</button>
-        <a id="btnDownloadUpdate" class="btn btn-primary" href="#" target="_blank" rel="noopener" style="text-decoration:none; display:inline-flex; align-items:center;" data-i18n="btnDownloadUpdate">⬇ Завантажити оновлення</a>
+        <button type="button" id="btnUpdateLater" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnUpdateLater">Пізніше</button>
+        <button type="button" id="btnDownloadUpdate" class="btn btn-primary" data-i18n="btnDownloadUpdate">⬇ Оновити зараз</button>
       </div>
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=1.0.5"></script>
-  <script src="/static/app.js?v=1.0.5"></script>
+  <script src="/static/i18n.js?v=1.0.6"></script>
+  <script src="/static/app.js?v=1.0.6"></script>
 </body>
 </html>

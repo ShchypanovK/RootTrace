@@ -178,27 +178,60 @@ async function api(url, opts = {}) {
 
 /* ---------------- In-Window Report Viewer ---------------- */
 
-async function downloadAsWord(title, content, filenameBase) {
-  const res = await fetch("/api/export-docx", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title: title || t("tabLetter"),
-      content: content || "",
-      filename: `${filenameBase || "letter"}.docx`,
-    }),
-  });
-  if (!res.ok) throw new Error(t("wordExportErr"));
-  const blob = await res.blob();
+function hasDesktopSaveApi() {
+  return Boolean(window.pywebview && window.pywebview.api && typeof window.pywebview.api.save_file_from_url === "function");
+}
+
+async function saveFromLocalUrl(downloadUrl, filename, fileType) {
+  if (hasDesktopSaveApi()) {
+    const saved = await window.pywebview.api.save_file_from_url(downloadUrl, filename, fileType);
+    if (saved && saved.ok) return { ok: true, label: saved.path || saved.filename || filename };
+    if (saved && saved.cancelled) return { ok: false, cancelled: true };
+    throw new Error((saved && saved.error) || "Save failed");
+  }
+  const resp = await fetch(downloadUrl);
+  const blob = await resp.blob();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `${filenameBase || "letter"}.docx`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   setTimeout(() => {
     URL.revokeObjectURL(a.href);
     a.remove();
   }, 500);
+  return { ok: true, label: filename };
+}
+
+async function downloadAsWord(title, content, filenameBase) {
+  const fname = `${filenameBase || "letter"}.docx`;
+  if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.save_docx === "function") {
+    const saved = await window.pywebview.api.save_docx(title || t("tabLetter"), content || "", fname);
+    if (saved && saved.ok) return { ok: true, label: saved.path || fname };
+    if (saved && saved.cancelled) return { ok: false, cancelled: true };
+    throw new Error((saved && saved.error) || t("wordExportErr"));
+  }
+  const res = await fetch("/api/export-docx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: title || t("tabLetter"),
+      content: content || "",
+      filename: fname,
+    }),
+  });
+  if (!res.ok) throw new Error(t("wordExportErr"));
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = fname;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 500);
+  return { ok: true, label: fname };
 }
 
 function openInAppViewer(url, title, isHtml = true, allowWordExport = false) {
@@ -360,23 +393,14 @@ async function prepareAndShareTxt(target, forceFmt = null) {
     return;
   }
 
-  if (target === "download" || !res.clipboard_ok) {
-    const resp = await fetch(res.download_url);
-    const blob = await resp.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = res.filename;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(a.href);
-      a.remove();
-    }, 500);
+  if (target === "download") {
+    const saveRes = await saveFromLocalUrl(res.download_url, res.filename, fmt);
+    toast.textContent = saveRes.cancelled ? t("toastSaveCancelled") : t("toastSaved", { name: saveRes.label || res.filename });
+    return;
   }
 
-  if (target === "download") {
-    toast.textContent = t("toastSaved", { name: res.filename });
-    return;
+  if (!res.clipboard_ok) {
+    await saveFromLocalUrl(res.download_url, res.filename, fmt);
   }
 
   const appLabel = target === "whatsapp" ? "WhatsApp" : target === "viber" ? "Viber" : "Telegram";
@@ -438,18 +462,8 @@ async function downloadReportPdf() {
       }
       return;
     }
-    const resp = await fetch(res.download_url);
-    const blob = await resp.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = res.filename || "report.pdf";
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(a.href);
-      a.remove();
-    }, 500);
-    toast.textContent = t("toastSaved", { name: res.filename });
+    const saveRes = await saveFromLocalUrl(res.download_url, res.filename || "report.pdf", "pdf");
+    toast.textContent = saveRes.cancelled ? t("toastSaveCancelled") : t("toastSaved", { name: saveRes.label || res.filename });
   } catch (err) {
     toast.textContent = err.message || String(err);
   } finally {
@@ -2609,19 +2623,101 @@ async function initApp() {
   checkAppUpdateOnStartup();
 }
 
+let _pendingAppUpdate = null;
+
+function openUpdateModal(info) {
+  _pendingAppUpdate = info;
+  const bodyEl = $("updateAvailableBody");
+  const btnEl = $("btnDownloadUpdate");
+  const laterEl = $("btnUpdateLater");
+  const progWrap = $("updateProgressWrap");
+  const progBar = $("updateProgressBar");
+  const progText = $("updateProgressText");
+  const modalEl = $("modalUpdateAvailable");
+  if (!bodyEl || !btnEl || !modalEl) return;
+  bodyEl.textContent = t("modalUpdateBody")
+    .replace("{latest}", `v${info.latest_version}`)
+    .replace("{current}", `v${info.current_version}`);
+  if (progWrap) progWrap.classList.add("hidden");
+  if (progBar) progBar.style.width = "0%";
+  if (progText) progText.textContent = "";
+  btnEl.disabled = false;
+  btnEl.textContent = t("btnDownloadUpdate");
+  if (laterEl) laterEl.disabled = false;
+  modalEl.classList.remove("hidden");
+}
+
+async function runSilentAppUpdate() {
+  if (!_pendingAppUpdate) return;
+  const btnEl = $("btnDownloadUpdate");
+  const laterEl = $("btnUpdateLater");
+  const progWrap = $("updateProgressWrap");
+  const progBar = $("updateProgressBar");
+  const progText = $("updateProgressText");
+  const releaseUrl = _pendingAppUpdate.release_url || "https://github.com/ShchypanovK/RootTrace/releases/latest";
+
+  if (btnEl) btnEl.disabled = true;
+  if (laterEl) laterEl.disabled = true;
+  if (progWrap) progWrap.classList.remove("hidden");
+  if (progBar) progBar.style.width = "2%";
+  if (progText) progText.textContent = t("updateDownloading").replace("{pct}", "0");
+
+  try {
+    await api("/api/updates/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        installer_url: _pendingAppUpdate.installer_url || "",
+        version: _pendingAppUpdate.latest_version || "",
+      }),
+    });
+
+    const timer = setInterval(async () => {
+      try {
+        const st = await api("/api/updates/status");
+        const pct = Number(st.progress || 0);
+        if (progBar) progBar.style.width = `${Math.min(100, Math.max(2, pct))}%`;
+        if (st.status === "downloading") {
+          if (progText) progText.textContent = t("updateDownloading").replace("{pct}", String(pct));
+        } else if (st.status === "launching") {
+          clearInterval(timer);
+          if (progBar) progBar.style.width = "100%";
+          if (progText) progText.textContent = t("updateLaunching");
+        } else if (st.status === "done") {
+          clearInterval(timer);
+          if (progBar) progBar.style.width = "100%";
+          if (progText) progText.textContent = t("updateDoneFallback");
+          if (laterEl) laterEl.disabled = false;
+        } else if (st.status === "error") {
+          clearInterval(timer);
+          if (progText) {
+            progText.innerHTML = `${esc(t("updateErrorPrefix"))} ${esc(st.error || "")} · <a href="${esc(releaseUrl)}" target="_blank" rel="noopener" style="color:var(--accent);">${esc(t("updateOpenManual"))}</a>`;
+          }
+          if (btnEl) btnEl.disabled = false;
+          if (laterEl) laterEl.disabled = false;
+        }
+      } catch (_) {
+        clearInterval(timer);
+      }
+    }, 400);
+  } catch (err) {
+    if (progText) {
+      progText.innerHTML = `${esc(t("updateErrorPrefix"))} ${esc((err && err.message) || String(err))} · <a href="${esc(releaseUrl)}" target="_blank" rel="noopener" style="color:var(--accent);">${esc(t("updateOpenManual"))}</a>`;
+    }
+    if (btnEl) btnEl.disabled = false;
+    if (laterEl) laterEl.disabled = false;
+  }
+}
+
+if ($("btnDownloadUpdate")) {
+  $("btnDownloadUpdate").addEventListener("click", runSilentAppUpdate);
+}
+
 async function checkAppUpdateOnStartup() {
   try {
     const res = await api("/api/updates/app");
     if (!res || !res.ok || !res.update_available || !res.latest_version) return;
-    const bodyEl = $("updateAvailableBody");
-    const linkEl = $("btnDownloadUpdate");
-    const modalEl = $("modalUpdateAvailable");
-    if (!bodyEl || !linkEl || !modalEl) return;
-    bodyEl.textContent = t("modalUpdateBody")
-      .replace("{latest}", `v${res.latest_version}`)
-      .replace("{current}", `v${res.current_version}`);
-    linkEl.href = res.installer_url || res.release_url || "https://github.com/ShchypanovK/RootTrace/releases/latest";
-    modalEl.classList.remove("hidden");
+    openUpdateModal(res);
   } catch (_) {
     // Offline or GitHub rate-limited — stay completely silent
   }
@@ -2643,8 +2739,8 @@ if ($("btnCheckUpdates")) {
       const parts = [];
       if (res.app && res.app.ok) {
         if (res.app.update_available) {
-          const link = res.app.installer_url || res.app.release_url;
-          parts.push(`<div>${esc(t("updatesAvailable"))} <strong>v${esc(res.app.latest_version)}</strong> · <a href="${esc(link)}" target="_blank" rel="noopener" style="color:var(--accent);">${esc(t("updatesOpenRelease"))}</a></div>`);
+          _pendingAppUpdate = res.app;
+          parts.push(`<div>${esc(t("updatesAvailable"))} <strong>v${esc(res.app.latest_version)}</strong> · <button type="button" id="btnSettingsInstallUpdate" class="btn btn-primary btn-xs" style="margin-left:6px;">${esc(t("btnDownloadUpdate"))}</button></div>`);
         } else {
           parts.push(`<div>${esc(t("updatesUpToDate"))} (v${esc(res.app.current_version)})</div>`);
         }
@@ -2655,6 +2751,13 @@ if ($("btnCheckUpdates")) {
         parts.push(`<div style="margin-top:4px;">${esc(t("updatesSkillLatest"))} <a href="${esc(res.skill.repo_url)}" target="_blank" rel="noopener" style="color:var(--accent);"><code>${esc(res.skill.sha)}</code> (${esc(res.skill.date)})</a></div>`);
       }
       box.innerHTML = parts.join("") || "—";
+      const sBtn = $("btnSettingsInstallUpdate");
+      if (sBtn) {
+        sBtn.addEventListener("click", () => {
+          openUpdateModal(res.app);
+          runSilentAppUpdate();
+        });
+      }
     } catch (err) {
       box.textContent = "⚠️ " + (err && err.message ? err.message : String(err));
     } finally {

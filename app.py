@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from updater import check_all_updates, check_app_update
+from updater import check_all_updates, check_app_update, get_app_update_status, start_app_update_download
 from cli_runner import CLI_PRESETS, build_case_prompt, check_cli_available, get_cli_install_status, start_cli_install, start_cli_run, start_ocr_run, stop_cli_run
 from geo_and_translit import build_routed_databases
 from report_export import (
@@ -75,7 +75,7 @@ ensure_dirs()
 ensure_standalone_workspace()
 cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.0.5")
+app = FastAPI(title="RootTrace", version="1.0.6")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -947,6 +947,21 @@ def api_check_updates():
 @app.get("/api/updates/app")
 def api_check_app_update():
     return check_app_update(app.version)
+
+
+class UpdateInstallBody(BaseModel):
+    installer_url: str = ""
+    version: str = ""
+
+
+@app.post("/api/updates/install")
+def api_install_app_update(body: UpdateInstallBody):
+    return start_app_update_download(installer_url=body.installer_url, version=body.version)
+
+
+@app.get("/api/updates/status")
+def api_app_update_status():
+    return get_app_update_status()
 
 
 if __name__ == "__main__":
