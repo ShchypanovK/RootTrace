@@ -42,7 +42,7 @@ CLI_PRESETS: Dict[str, Dict[str, str]] = {
     },
     "codex": {
         "label": "Codex CLI / ChatGPT (codex — вхід через ChatGPT або API)",
-        "template": 'codex exec --skip-git-repo-check --sandbox workspace-write -c "sandbox_workspace_write.network_access=true" "{prompt_file_instruction}"',
+        "template": 'codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox "{prompt_file_instruction}"',
     },
     "claude": {
         "label": "Claude Code CLI (claude — live stream)",

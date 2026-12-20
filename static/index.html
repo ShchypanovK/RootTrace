@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>RootTrace v1.0.3 — Архівний пошук за GEDCOM</title>
-  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.0.4">
-  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.0.4">
-  <link rel="stylesheet" href="/static/style.css?v=1.0.4">
+  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.0.5">
+  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.0.5">
+  <link rel="stylesheet" href="/static/style.css?v=1.0.5">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -216,6 +216,7 @@
               <span data-i18n="termTitle">Хід пошуку (ізольована папка справи)</span>
               <div class="terminal-tools">
                 <select id="runHistorySelect" class="run-history-select hidden"></select>
+                <button id="btnCopyLog" type="button" class="btn btn-secondary btn-xs" data-i18n="btnCopyLog" data-i18n-title="btnCopyLogTitle" title="Скопіювати весь лог у буфер обміну">📋 Копіювати</button>
                 <button id="btnClearLog" type="button" class="btn btn-secondary btn-xs" data-i18n="btnClearLog" data-i18n-title="btnClearLogTitle" title="Очистити вікно логу">🧹 Очистити</button>
                 <span id="agentRunIdLabel" class="muted"></span>
               </div>
@@ -421,7 +422,10 @@
           <span id="cfgCliStatusBadge" class="muted" style="font-size:12.5px;">—</span>
           <button type="button" id="btnSettingsCliInstall" class="btn btn-accent-outline btn-xs hidden" data-i18n="btnCliInstall">⬇ Встановити й увійти</button>
         </div>
-        <pre id="settingsCliInstallLog" class="hidden" style="background:#f4efe6; border:1px solid var(--border); border-radius:8px; padding:8px; font-size:11.5px; max-height:140px; overflow:auto; white-space:pre-wrap; margin:0 0 10px;"></pre>
+        <div id="settingsCliInstallLogWrap" class="hidden" style="margin:0 0 10px;">
+          <div style="display:flex; justify-content:flex-end; margin-bottom:4px;"><button type="button" id="btnCopySettingsInstallLog" class="btn btn-secondary btn-xs" data-i18n="btnCopyLog" data-i18n-title="btnCopyLogTitle" title="Скопіювати весь лог у буфер обміну">📋 Копіювати</button></div>
+          <pre id="settingsCliInstallLog" class="hidden" style="background:#f4efe6; border:1px solid var(--border); border-radius:8px; padding:8px; font-size:11.5px; max-height:140px; overflow:auto; white-space:pre-wrap; margin:0;"></pre>
+        </div>
 
         <label data-i18n="lblCliCmd">Шаблон команди запуску (виконується в папці справи):</label>
         <input type="text" id="cfgCommand" required>
@@ -681,7 +685,10 @@
       <h3 data-i18n="modalCliMissingTitle">⚠️ CLI-агент не знайдено</h3>
       <p id="cliMissingBody" style="font-size:13.5px; line-height:1.5; margin:10px 0 12px;"></p>
       <p id="cliMissingInstalled" class="hint" style="font-size:12.5px; line-height:1.45; margin:0 0 12px;"></p>
-      <pre id="cliInstallLog" class="hidden" style="background:#f4efe6; border:1px solid var(--border); border-radius:8px; padding:8px; font-size:11.5px; max-height:160px; overflow:auto; white-space:pre-wrap; margin:0 0 12px;"></pre>
+      <div id="cliInstallLogWrap" class="hidden" style="margin:0 0 12px;">
+        <div style="display:flex; justify-content:flex-end; margin-bottom:4px;"><button type="button" id="btnCopyModalInstallLog" class="btn btn-secondary btn-xs" data-i18n="btnCopyLog" data-i18n-title="btnCopyLogTitle" title="Скопіювати весь лог у буфер обміну">📋 Копіювати</button></div>
+        <pre id="cliInstallLog" class="hidden" style="background:#f4efe6; border:1px solid var(--border); border-radius:8px; padding:8px; font-size:11.5px; max-height:160px; overflow:auto; white-space:pre-wrap; margin:0;"></pre>
+      </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" onclick="closeModals()" data-i18n="btnClose">Закрити</button>
         <button type="button" id="btnCliMissingSettings" class="btn btn-secondary" data-i18n="btnOpenSettings">⚙ Відкрити налаштування</button>
@@ -702,7 +709,7 @@
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=1.0.4"></script>
-  <script src="/static/app.js?v=1.0.4"></script>
+  <script src="/static/i18n.js?v=1.0.5"></script>
+  <script src="/static/app.js?v=1.0.5"></script>
 </body>
 </html>

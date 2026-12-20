@@ -8,11 +8,11 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, Tuple
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 APP_REPO = "ShchypanovK/RootTrace"
 SKILL_REPO = "DenisSergeevitch/ex-ussr-kinship-research"
 
-_UA = "RootTrace/1.0.4 (+https://github.com/ShchypanovK/RootTrace)"
+_UA = "RootTrace/1.0.5 (+https://github.com/ShchypanovK/RootTrace)"
 
 
 def _parse_semver(v: str) -> Tuple[int, ...]:

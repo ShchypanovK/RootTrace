@@ -1060,6 +1060,70 @@ $("runHistorySelect").addEventListener("change", (e) => {
   }
 });
 
+async function copyTextWithFeedback(text, btn) {
+  const payload = String(text || "");
+  if (!payload) return;
+  let ok = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(payload);
+      ok = true;
+    } catch (_) {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = payload;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (_) {
+      ok = false;
+    }
+  }
+  if (ok && btn) {
+    const prev = btn.dataset.origLabel || btn.textContent;
+    btn.dataset.origLabel = prev;
+    btn.textContent = t("btnCopied");
+    btn.disabled = true;
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      btn.textContent = btn.dataset.origLabel || t("btnCopyLog");
+      btn.disabled = false;
+    }, 1800);
+  }
+}
+
+if ($("btnCopyLog")) {
+  $("btnCopyLog").addEventListener("click", () => {
+    const el = $("agentTerminal");
+    if (el) copyTextWithFeedback(el.textContent || "", $("btnCopyLog"));
+  });
+}
+
+function bindInstallLogCopy(preId, wrapId, btnId) {
+  const pre = $(preId);
+  const wrap = $(wrapId);
+  const btn = $(btnId);
+  if (!pre || !wrap || !btn) return;
+  const sync = () => {
+    wrap.classList.toggle("hidden", pre.classList.contains("hidden"));
+  };
+  sync();
+  if (typeof MutationObserver !== "undefined") {
+    new MutationObserver(sync).observe(pre, { attributes: true, attributeFilter: ["class"] });
+  }
+  btn.addEventListener("click", () => copyTextWithFeedback(pre.textContent || "", btn));
+}
+bindInstallLogCopy("settingsCliInstallLog", "settingsCliInstallLogWrap", "btnCopySettingsInstallLog");
+bindInstallLogCopy("cliInstallLog", "cliInstallLogWrap", "btnCopyModalInstallLog");
+
 $("btnClearLog").addEventListener("click", () => {
   resetTerminalView();
 });
