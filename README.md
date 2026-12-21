@@ -2,7 +2,7 @@
 
 **Local-first Windows genealogy workbench for Ukrainian, Polish, Jewish, Austro-Hungarian & ex-USSR archival research.**
 
-[English](#english) · [Українська](#українська) · [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FShchypanovK%2FRootTrace%2Freleases) · [Посібник користувача (PDF, UA)](https://www.google.com/search?q=.%2FRootTraceUserGuideUA.pdf)
+[English](#english) · [Українська](#українська) · [Releases](https://github.com/ShchypanovK/RootTrace/releases) · [Посібник користувача (PDF, UA)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf)
 
 ---
 
@@ -10,7 +10,7 @@
 
 RootTrace gathers everything typically scattered across dozens of browser tabs, scan folders, and notes into one calm local desktop window — powered by your local CLI AI agent (`agy`, `codex`, `claude`, or custom CLI).
 
-> **User Guide (Ukrainian PDF):** [RootTraceUserGuideUA.pdf](https://www.google.com/search?q=.%2FRootTraceUserGuideUA.pdf)
+> **User Guide (Ukrainian PDF):** [RootTraceUserGuideUA.pdf](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf)
 
 ### Key Features
 - **Local-First & Private:** All GEDCOM trees, standalone person dossiers, scans, OCR transcripts, and SQLite databases live strictly on your PC inside `data/`. Multiple trees and standalone persons are completely isolated. Potentially living relatives are masked in agent prompts by default.
@@ -25,7 +25,7 @@ RootTrace gathers everything typically scattered across dozens of browser tabs, 
 - **Silent In-App Auto-Updater:** Checks GitHub Releases on startup and updates the Windows app in the background while keeping `data/` untouched.
 
 ### Quick Start (Windows)
-1. Download `RootTrace_Setup.exe` from [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FShchypanovK%2FRootTrace%2Freleases).
+1. Download `RootTrace_Setup.exe` from [Releases](https://github.com/ShchypanovK/RootTrace/releases).
    - *First run note:* Because this is an unsigned open-source installer, Windows SmartScreen may show a blue warning — click **More info → Run anyway**. Future updates run silently inside the app.
    - Or run from source with Python 3.10+:
    ```powershell
@@ -46,7 +46,7 @@ RootTrace gathers everything typically scattered across dozens of browser tabs, 
 
 **RootTrace** — локальна настільна програма для архівної генеалогії (Україна, Галичина, Польща, єврейські фонди, Австро-Угорщина та колишня РІ/СРСР).
 
-> **Детальна інструкція для нових користувачів:** [Посібник користувача RootTrace (PDF)](https://www.google.com/search?q=.%2FRootTraceUserGuideUA.pdf)
+> **Детальна інструкція для нових користувачів:** [Посібник користувача RootTrace (PDF)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf)
 
 ### Основні можливості
 - **Повна приватність (Local-First):** усі дерева, фото, PDF, розшифровки та бази даних SQLite зберігаються виключно у вашій папці `data/`. Кілька GEDCOM-дерев і окремі персони повністю ізольовані. Потенційно живі родичі автоматично маскуються в запитах до агента.
@@ -59,8 +59,8 @@ RootTrace gathers everything typically scattered across dozens of browser tabs, 
 - **Інтерфейс:** українська (`UA`, за замовчуванням) та англійська (`EN`).
 
 ### Швидкий старт (Windows)
-1. Завантажте `RootTrace_Setup.exe` зі сторінки [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FShchypanovK%2FRootTrace%2Freleases). Під час першого запуску Windows SmartScreen може показати попередження — натисніть **«Докладніше» → «Виконати в будь-якому разі»**.
-2. Відкрийте детальний [Посібник користувача (PDF)](https://www.google.com/search?q=.%2FRootTraceUserGuideUA.pdf) для покрокового налаштування.
+1. Завантажте `RootTrace_Setup.exe` зі сторінки [Releases](https://github.com/ShchypanovK/RootTrace/releases). Під час першого запуску Windows SmartScreen може показати попередження — натисніть **«Докладніше» → «Виконати в будь-якому разі»**.
+2. Відкрийте детальний [Посібник користувача (PDF)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf) для покрокового налаштування.
 
 ### Ліцензія та подяки
 - **RootTrace:** ліцензія MIT — © 2026 **Shchypanov K.**
