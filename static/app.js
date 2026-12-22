@@ -502,6 +502,15 @@ document.addEventListener("keydown", (e) => {
 window.closeModals = function () {
   document.querySelectorAll(".modal").forEach((m) => m.classList.add("hidden"));
 };
+window.openModal = function (id) {
+  const el = $(id);
+  if (el) el.classList.remove("hidden");
+};
+window.closeModal = function (id) {
+  const el = $(id);
+  if (el) el.classList.add("hidden");
+  else closeModals();
+};
 
 $("btnOpenUpload").addEventListener("click", () => {
   $("uploadTreeForm").reset();
