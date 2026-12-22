@@ -31,7 +31,9 @@ from storage import (
     add_tree_todo,
     cleanup_stale_running_runs,
     create_data_backup,
+    add_standalone_link,
     create_standalone_person,
+    remove_standalone_link,
     create_tree_from_gedcom,
     delete_artifact,
     delete_place_cache,
@@ -75,7 +77,7 @@ ensure_dirs()
 ensure_standalone_workspace()
 cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.0.9")
+app = FastAPI(title="RootTrace", version="1.1.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -343,9 +345,12 @@ def api_person_detail(tree_id: str, person_xref: str):
         p = detail["person"]
         cfg = load_config()
         fam_places = []
-        for rel in [detail.get("father"), detail.get("mother")] + (detail.get("spouses") or []) + (detail.get("children") or []):
-            if rel and rel.get("birth_place"):
-                fam_places.append(rel["birth_place"])
+        for rel in [detail.get("father"), detail.get("mother")] + (detail.get("spouses") or []) + (detail.get("children") or []) + (detail.get("siblings") or []):
+            if rel:
+                if rel.get("birth_place"):
+                    fam_places.append(rel["birth_place"])
+                if rel.get("residence_place"):
+                    fam_places.append(rel["residence_place"])
         routed = build_routed_databases(
             given_name=p.get("given_name") or "",
             surname=p.get("surname") or "",
@@ -402,6 +407,28 @@ def api_update_standalone(person_xref: str, body: StandalonePersonBody):
 def api_delete_standalone(person_xref: str):
     delete_standalone_person(person_xref)
     return {"ok": True}
+
+class StandaloneLinkBody(BaseModel):
+    related_xref: str
+    relation_type: str  # father, mother, spouse, child, sibling
+
+
+@app.post("/api/standalone/persons/{person_xref}/links")
+def api_add_standalone_link(person_xref: str, body: StandaloneLinkBody):
+    try:
+        add_standalone_link(person_xref, body.related_xref, body.relation_type)
+        return api_person_detail(STANDALONE_TREE_ID, person_xref)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/standalone/persons/{person_xref}/links/{related_xref}")
+def api_remove_standalone_link(person_xref: str, related_xref: str):
+    remove_standalone_link(person_xref, related_xref)
+    return api_person_detail(STANDALONE_TREE_ID, person_xref)
+
 
 
 @app.get("/api/trees/{tree_id}/persons/{person_xref}/lineage")
@@ -563,7 +590,7 @@ def api_stop_agent_run(tree_id: str, run_id: str):
     stopped = stop_cli_run(tree_id, run_id)
     return {"stopped": stopped}
 
-# ---------------- v1.0.9: Sequential Batch Search Queue ----------------
+# ---------------- v1.1.0: Sequential Batch Search Queue ----------------
 
 import threading as _bq_threading
 import time as _bq_time

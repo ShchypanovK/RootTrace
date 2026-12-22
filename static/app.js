@@ -1218,8 +1218,14 @@ function renderPersonWorkspace(d, opts = {}) {
     .map((f) => `<span class="pill-mini pill-warn">${esc(f)}</span>`)
     .join("");
 
+  if ($("btnLinkRelative")) {
+    $("btnLinkRelative").classList.toggle("hidden", !d.is_standalone);
+  }
+  const hasLinkedRelatives = Boolean(
+    d.father || d.mother || (d.spouses && d.spouses.length) || (d.children && d.children.length) || (d.siblings && d.siblings.length)
+  );
   const famLines = [];
-  if (d.is_standalone) {
+  if (d.is_standalone && !hasLinkedRelatives) {
     if (p.residence_place) famLines.push(`<div><span class="muted">${esc(t("lblResidence"))}:</span> ${esc(p.residence_place)}</div>`);
     if (p.marriage_date || p.spouse_name) {
       famLines.push(`<div><span class="muted">${esc(t("lblMarriageSpouse"))}:</span> ${esc(p.spouse_name || "—")}${p.marriage_date ? ` (${esc(p.marriage_date)})` : ""}</div>`);
@@ -1258,7 +1264,23 @@ function renderPersonWorkspace(d, opts = {}) {
         .join("");
       childrenBlock = `<div class="fam-stem"></div><div class="fam-children-wrap"><div class="fam-children-label">${esc(t("lblChildren"))} (${d.children.length})</div><div class="fam-children-list">${chChips}</div></div>`;
     }
-    famLines.push(`<div class="fam-mini-tree">${parentsRow}<div class="fam-stem fam-stem-top"></div>${selfRow}${childrenBlock}</div>`);
+    let siblingsBlock = "";
+    if ((d.siblings || []).length) {
+      const sbChips = d.siblings
+        .map(
+          (sb) =>
+            `<button type="button" class="fam-child-chip" onclick="selectPerson('${esc(sb.xref)}')"><span>${esc(sb.full_name)}</span><span class="fam-child-yr">${esc(sb.birth_year || "?")}</span></button>`
+        )
+        .join("");
+      siblingsBlock = `<div class="fam-children-wrap" style="margin-top:6px;"><div class="fam-children-label">${esc(t("lblSiblings"))} (${d.siblings.length})</div><div class="fam-children-list">${sbChips}</div></div>`;
+    }
+    famLines.push(`<div class="fam-mini-tree">${parentsRow}<div class="fam-stem fam-stem-top"></div>${selfRow}${childrenBlock}${siblingsBlock}</div>`);
+    if (d.is_standalone) {
+      const metaBits = [];
+      if (p.residence_place) metaBits.push(`${esc(t("lblResidence"))}: ${esc(p.residence_place)}`);
+      if (p.religion_ethnicity) metaBits.push(`${esc(t("lblReligion"))}: ${esc(p.religion_ethnicity)}`);
+      if (metaBits.length) famLines.push(`<div class="muted" style="margin-top:6px;font-size:12px;">${metaBits.join(" · ")}</div>`);
+    }
   }
   $("pFamilyLinks").innerHTML = famLines.join("");
   syncQueueCurrentButton();
@@ -3031,3 +3053,93 @@ pollBatchQueueStatus().then(() => {
     state.batchPollTimer = setInterval(pollBatchQueueStatus, 3000);
   }
 });
+
+
+/* ---------------- v1.1.0: Standalone Relatives Linking ---------------- */
+
+function renderExistingStandaloneLinks() {
+  const box = $("existingLinksList");
+  if (!box) return;
+  const links = (state.currentPersonDetail && state.currentPersonDetail.standalone_links) || [];
+  if (!links.length) {
+    box.innerHTML = `<div class="muted" style="font-size:12.5px;">${esc(t("noLinksYet"))}</div>`;
+    return;
+  }
+  const roleMap = {
+    father: t("relTypeFather"),
+    mother: t("relTypeMother"),
+    spouse: t("relTypeSpouse"),
+    child: t("relTypeChild"),
+    sibling: t("relTypeSibling"),
+  };
+  box.innerHTML = links
+    .map(
+      (lk) => `
+      <div class="link-rel-row">
+        <span><strong>${esc(lk.full_name)}</strong> <span class="muted">(${esc(roleMap[lk.relation_type] || lk.relation_type)}${lk.birth_year ? ", " + esc(lk.birth_year) : ""})</span></span>
+        <button type="button" class="btn btn-secondary btn-xs" onclick="unlinkStandaloneRelative('${esc(lk.related_xref)}')">× ${esc(t("btnUnlink"))}</button>
+      </div>`
+    )
+    .join("");
+}
+
+async function openLinkRelativeModal() {
+  if (!state.activePersonXref) return;
+  try {
+    const res = await api("/api/standalone/persons");
+    const others = (res.items || []).filter((p) => p.xref !== state.activePersonXref);
+    const sel = $("linkRelativeTarget");
+    const saveBtn = $("btnSaveRelativeLink");
+    if (!others.length) {
+      sel.innerHTML = `<option value="">${esc(t("noOtherStandalone"))}</option>`;
+      saveBtn.disabled = true;
+    } else {
+      sel.innerHTML = others
+        .map((p) => `<option value="${esc(p.xref)}">${esc(p.full_name)}${p.birth_year ? " (" + esc(p.birth_year) + ")" : ""}</option>`)
+        .join("");
+      saveBtn.disabled = false;
+    }
+    renderExistingStandaloneLinks();
+    openModal("modalLinkRelative");
+  } catch (err) {
+    alert(err.message || String(err));
+  }
+}
+
+async function unlinkStandaloneRelative(relatedXref) {
+  if (!state.activePersonXref || !relatedXref) return;
+  try {
+    const updated = await api(
+      `/api/standalone/persons/${encodeURIComponent(state.activePersonXref)}/links/${encodeURIComponent(relatedXref)}`,
+      { method: "DELETE" }
+    );
+    renderPersonWorkspace(updated, { keepTerminal: true });
+    renderExistingStandaloneLinks();
+  } catch (err) {
+    alert(err.message || String(err));
+  }
+}
+window.unlinkStandaloneRelative = unlinkStandaloneRelative;
+
+if ($("btnLinkRelative")) {
+  $("btnLinkRelative").addEventListener("click", openLinkRelativeModal);
+}
+
+if ($("btnSaveRelativeLink")) {
+  $("btnSaveRelativeLink").addEventListener("click", async () => {
+    const relatedXref = $("linkRelativeTarget") ? $("linkRelativeTarget").value : "";
+    const relationType = $("linkRelativeType") ? $("linkRelativeType").value : "spouse";
+    if (!relatedXref || !state.activePersonXref) return;
+    try {
+      const updated = await api(`/api/standalone/persons/${encodeURIComponent(state.activePersonXref)}/links`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ related_xref: relatedXref, relation_type: relationType }),
+      });
+      renderPersonWorkspace(updated, { keepTerminal: true });
+      renderExistingStandaloneLinks();
+    } catch (err) {
+      alert(err.message || String(err));
+    }
+  });
+}

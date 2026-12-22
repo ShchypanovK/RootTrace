@@ -310,6 +310,15 @@ def _init_tree_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_artifacts_person ON artifacts(person_xref);
         CREATE INDEX IF NOT EXISTS idx_search_log_person ON search_log(person_xref);
         CREATE INDEX IF NOT EXISTS idx_tree_todos_person ON tree_todos(person_xref);
+
+        CREATE TABLE IF NOT EXISTS person_links (
+            id TEXT PRIMARY KEY,
+            person_xref TEXT NOT NULL,
+            related_xref TEXT NOT NULL,
+            relation_type TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_person_links_p ON person_links(person_xref);
         """
     )
     existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(persons)").fetchall()}
@@ -885,7 +894,7 @@ def get_person_detail(tree_id: str, person_xref: str) -> Dict[str, Any]:
             if not xref:
                 return None
             r = conn.execute(
-                "SELECT xref, full_name, birth_date, birth_year, birth_place, death_date, death_year, is_living FROM persons WHERE xref = ?",
+                "SELECT xref, full_name, sex, birth_date, birth_year, birth_place, residence_place, death_date, death_year, death_place, notes, is_living FROM persons WHERE xref = ?",
                 (xref,),
             ).fetchone()
             return dict(r) if r else None
@@ -913,6 +922,59 @@ def get_person_detail(tree_id: str, person_xref: str) -> Dict[str, Any]:
                     ch = _fetch_brief(cx)
                     if ch:
                         children.append(ch)
+
+        siblings: List[Dict[str, Any]] = []
+        standalone_links: List[Dict[str, Any]] = []
+        seen_spouses = {s["xref"] for s in spouses}
+        seen_siblings = set()
+        link_rows = conn.execute(
+            "SELECT * FROM person_links WHERE person_xref = ? ORDER BY created_at ASC",
+            (person_xref,),
+        ).fetchall()
+        for lr in link_rows:
+            rx = lr["related_xref"]
+            rtype = lr["relation_type"]
+            rel = _fetch_brief(rx)
+            if not rel:
+                continue
+            standalone_links.append({
+                "id": lr["id"],
+                "related_xref": rx,
+                "relation_type": rtype,
+                "full_name": rel["full_name"],
+                "birth_year": rel.get("birth_year"),
+            })
+            if rtype == "father" and not father:
+                father = rel
+            elif rtype == "mother" and not mother:
+                mother = rel
+            elif rtype == "spouse" and rx not in seen_spouses:
+                seen_spouses.add(rx)
+                spouses.append(rel)
+            elif rtype == "child" and rx not in seen_children:
+                seen_children.add(rx)
+                children.append(rel)
+            elif rtype == "sibling" and rx not in seen_siblings:
+                seen_siblings.add(rx)
+                siblings.append(rel)
+
+        linked_relatives_todos: List[Dict[str, Any]] = []
+        if tree_id == STANDALONE_TREE_ID and standalone_links:
+            rel_map = {sl["related_xref"]: (sl["full_name"], sl["relation_type"]) for sl in standalone_links}
+            for rx, (rname, rtype) in rel_map.items():
+                rtodos = conn.execute(
+                    "SELECT fact_type, text, source_ref FROM tree_todos WHERE person_xref = ? ORDER BY created_at DESC LIMIT 8",
+                    (rx,),
+                ).fetchall()
+                for rt in rtodos:
+                    linked_relatives_todos.append({
+                        "related_xref": rx,
+                        "related_name": rname,
+                        "relation_type": rtype,
+                        "fact_type": rt["fact_type"],
+                        "text": rt["text"],
+                        "source_ref": rt["source_ref"] or "",
+                    })
 
         artifacts = [
             dict(r)
@@ -1000,6 +1062,9 @@ def get_person_detail(tree_id: str, person_xref: str) -> Dict[str, Any]:
             "mother": mother,
             "spouses": spouses,
             "children": children,
+            "siblings": siblings,
+            "standalone_links": standalone_links,
+            "linked_relatives_todos": linked_relatives_todos,
             "name_variants": generate_name_variants(
                 person.get("surname") or "", person.get("maiden_surname") or ""
             ),
@@ -1314,6 +1379,10 @@ def delete_standalone_person(person_xref: str) -> None:
         conn.execute("DELETE FROM artifacts WHERE person_xref = ?", (person_xref,))
         conn.execute("DELETE FROM search_log WHERE person_xref = ?", (person_xref,))
         conn.execute("DELETE FROM agent_runs WHERE person_xref = ?", (person_xref,))
+        conn.execute("DELETE FROM tree_todos WHERE person_xref = ?", (person_xref,))
+        conn.execute("DELETE FROM person_links WHERE person_xref = ? OR related_xref = ?", (person_xref, person_xref))
+        conn.execute("UPDATE persons SET father_xref = NULL WHERE father_xref = ?", (person_xref,))
+        conn.execute("UPDATE persons SET mother_xref = NULL WHERE mother_xref = ?", (person_xref,))
         conn.commit()
     finally:
         conn.close()
@@ -1321,6 +1390,90 @@ def delete_standalone_person(person_xref: str) -> None:
     cdir = sdir / "cases" / safe_person
     if cdir.exists():
         shutil.rmtree(cdir, ignore_errors=True)
+
+
+
+
+def add_standalone_link(person_xref: str, related_xref: str, relation_type: str) -> Dict[str, Any]:
+    """Create a bidirectional kinship link between two standalone person cards."""
+    rtype = (relation_type or "").strip().lower()
+    if rtype not in ("father", "mother", "spouse", "child", "sibling"):
+        raise ValueError(f"Unsupported relation_type: {rtype}")
+    if not person_xref or not related_xref or person_xref == related_xref:
+        raise ValueError("Cannot link a person to themselves.")
+
+    sdir = ensure_standalone_workspace()
+    now = datetime.now().isoformat(timespec="seconds")
+    conn = _connect_tree_db(sdir)
+    try:
+        _init_tree_schema(conn)
+        p1 = conn.execute("SELECT xref, sex FROM persons WHERE xref = ?", (person_xref,)).fetchone()
+        p2 = conn.execute("SELECT xref, sex FROM persons WHERE xref = ?", (related_xref,)).fetchone()
+        if not p1 or not p2:
+            raise FileNotFoundError("One of the standalone persons was not found.")
+
+        # Determine inverse relation type
+        if rtype in ("father", "mother"):
+            inv_type = "child"
+        elif rtype == "child":
+            inv_type = "mother" if (p1["sex"] or "").upper() == "F" else "father"
+        elif rtype == "spouse":
+            inv_type = "spouse"
+        else:
+            inv_type = "sibling"
+
+        # Remove any prior link between this exact pair
+        conn.execute(
+            "DELETE FROM person_links WHERE (person_xref = ? AND related_xref = ?) OR (person_xref = ? AND related_xref = ?)",
+            (person_xref, related_xref, related_xref, person_xref),
+        )
+        # If setting father/mother, replace previous father/mother link for that child
+        if rtype == "father":
+            conn.execute("DELETE FROM person_links WHERE person_xref = ? AND relation_type = 'father'", (person_xref,))
+            conn.execute("UPDATE persons SET father_xref = ? WHERE xref = ?", (related_xref, person_xref))
+        elif rtype == "mother":
+            conn.execute("DELETE FROM person_links WHERE person_xref = ? AND relation_type = 'mother'", (person_xref,))
+            conn.execute("UPDATE persons SET mother_xref = ? WHERE xref = ?", (related_xref, person_xref))
+        elif rtype == "child":
+            if inv_type == "mother":
+                conn.execute("DELETE FROM person_links WHERE person_xref = ? AND relation_type = 'mother'", (related_xref,))
+                conn.execute("UPDATE persons SET mother_xref = ? WHERE xref = ?", (person_xref, related_xref))
+            else:
+                conn.execute("DELETE FROM person_links WHERE person_xref = ? AND relation_type = 'father'", (related_xref,))
+                conn.execute("UPDATE persons SET father_xref = ? WHERE xref = ?", (person_xref, related_xref))
+
+        conn.execute(
+            "INSERT INTO person_links (id, person_xref, related_xref, relation_type, created_at) VALUES (?, ?, ?, ?, ?)",
+            (f"lnk_{uuid.uuid4().hex[:10]}", person_xref, related_xref, rtype, now),
+        )
+        conn.execute(
+            "INSERT INTO person_links (id, person_xref, related_xref, relation_type, created_at) VALUES (?, ?, ?, ?, ?)",
+            (f"lnk_{uuid.uuid4().hex[:10]}", related_xref, person_xref, inv_type, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_person_detail(STANDALONE_TREE_ID, person_xref)
+
+
+def remove_standalone_link(person_xref: str, related_xref: str) -> Dict[str, Any]:
+    """Remove a bidirectional kinship link between two standalone person cards."""
+    sdir = ensure_standalone_workspace()
+    conn = _connect_tree_db(sdir)
+    try:
+        _init_tree_schema(conn)
+        conn.execute(
+            "DELETE FROM person_links WHERE (person_xref = ? AND related_xref = ?) OR (person_xref = ? AND related_xref = ?)",
+            (person_xref, related_xref, related_xref, person_xref),
+        )
+        conn.execute("UPDATE persons SET father_xref = NULL WHERE xref = ? AND father_xref = ?", (person_xref, related_xref))
+        conn.execute("UPDATE persons SET mother_xref = NULL WHERE xref = ? AND mother_xref = ?", (person_xref, related_xref))
+        conn.execute("UPDATE persons SET father_xref = NULL WHERE xref = ? AND father_xref = ?", (related_xref, person_xref))
+        conn.execute("UPDATE persons SET mother_xref = NULL WHERE xref = ? AND mother_xref = ?", (related_xref, person_xref))
+        conn.commit()
+    finally:
+        conn.close()
+    return get_person_detail(STANDALONE_TREE_ID, person_xref)
 
 
 # ---------------- Main Couple (Husband / Wife) Auto-Detection & Direct Ancestors ----------------

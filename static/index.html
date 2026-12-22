@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RootTrace v1.0.9 — Архівний пошук за GEDCOM</title>
-  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.0.9">
-  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.0.9">
-  <link rel="stylesheet" href="/static/style.css?v=1.0.9">
+  <title>RootTrace v1.1.0 — Архівний пошук за GEDCOM</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.1.0">
+  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.1.0">
+  <link rel="stylesheet" href="/static/style.css?v=1.1.0">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -15,7 +15,7 @@
       <div class="brand">
         <div class="brand-left">
           <h1>RootTrace</h1>
-          <span class="version" data-i18n="subtitle">v1.0.9 · Multi-GEDCOM + Live CLI</span>
+          <span class="version" data-i18n="subtitle">v1.1.0 · Multi-GEDCOM + Live CLI</span>
           <div class="lang-switch" role="group" aria-label="Language">
             <button type="button" id="btnLangUk" class="lang-btn active" onclick="setLanguage('uk')">UA</button>
             <button type="button" id="btnLangEn" class="lang-btn" onclick="setLanguage('en')">EN</button>
@@ -126,7 +126,10 @@
 
         <div class="info-grid">
           <div class="info-card info-card-family">
-            <h3 data-i18n="secFamily">Родина (у цьому дереві)</h3>
+            <div class="family-card-head">
+              <h3 data-i18n="secFamily">Родина (у цьому дереві)</h3>
+              <button id="btnLinkRelative" type="button" class="btn btn-secondary btn-xs hidden" data-i18n="btnLinkRelative">🔗 Пов'язати родича</button>
+            </div>
             <div id="pFamilyLinks" class="family-links"></div>
 
             <!-- Saved report hero box -->
@@ -728,7 +731,44 @@
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=1.0.9"></script>
-  <script src="/static/app.js?v=1.0.9"></script>
+  <script src="/static/i18n.js?v=1.1.0"></script>
+  <script src="/static/app.js?v=1.1.0"></script>
+
+  <!-- Modal: Link Standalone Relatives (v1.1.0) -->
+  <div id="modalLinkRelative" class="modal hidden">
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-head">
+        <h3 data-i18n="modalLinkTitle">🔗 Пов'язати окремих родичів</h3>
+        <button class="btn-icon" onclick="closeModal('modalLinkRelative')">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" style="margin-top:0;font-size:13px;" data-i18n="modalLinkDesc">
+          Оберіть іншу окрему персону та ступінь спорідненості — зворотний зв'язок створиться автоматично і враховуватиметься під час пошуку ШІ-агентом.
+        </p>
+        <div class="form-row">
+          <label data-i18n="lblSelectRelative">Окрема персона</label>
+          <select id="linkRelativeTarget"></select>
+        </div>
+        <div class="form-row">
+          <label data-i18n="lblSelectRelType">Ким вона є для поточної персони</label>
+          <select id="linkRelativeType">
+            <option value="father" data-i18n="relTypeFather">Батько</option>
+            <option value="mother" data-i18n="relTypeMother">Мати</option>
+            <option value="spouse" data-i18n="relTypeSpouse">Подружжя (чоловік / дружина)</option>
+            <option value="child" data-i18n="relTypeChild">Дитина (син / донька)</option>
+            <option value="sibling" data-i18n="relTypeSibling">Брат / сестра</option>
+          </select>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+          <button id="btnSaveRelativeLink" type="button" class="btn btn-primary" data-i18n="btnSaveLink">Зберегти зв'язок</button>
+        </div>
+        <div id="existingLinksWrap" style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
+          <strong style="font-size:12.5px;" data-i18n="lblCurrentLinks">Поточні зв'язки:</strong>
+          <div id="existingLinksList" style="margin-top:6px;display:flex;flex-direction:column;gap:5px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
 </body>
 </html>

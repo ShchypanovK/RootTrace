@@ -515,9 +515,12 @@ def build_case_prompt(
 
     # Compute geo-routed databases + Cyrillic/Polish/Latin surname variants
     fam_places = []
-    for rel in [detail.get("father"), detail.get("mother")] + (detail.get("spouses") or []) + (detail.get("children") or []):
-        if rel and rel.get("birth_place"):
-            fam_places.append(rel["birth_place"])
+    for rel in [detail.get("father"), detail.get("mother")] + (detail.get("spouses") or []) + (detail.get("children") or []) + (detail.get("siblings") or []):
+        if rel:
+            if rel.get("birth_place"):
+                fam_places.append(rel["birth_place"])
+            if rel.get("residence_place"):
+                fam_places.append(rel["residence_place"])
     routed = build_routed_databases(
         given_name=p.get("given_name") or "",
         surname=p.get("surname") or "",
@@ -584,6 +587,15 @@ def build_case_prompt(
             lines.append("- **Дети (исторические/неживые):**")
             for ch in detail["children"]:
                 lines.append(f"  - {fmt_rel(ch)}")
+        if detail.get("siblings"):
+            lines.append("- **Братья / сёстры (связанные карточки):**")
+            for sb in detail["siblings"]:
+                lines.append(f"  - {fmt_rel(sb)}")
+        if detail.get("linked_relatives_todos"):
+            lines.append("- **Уже найденные факты по связанным родственникам (используй как зацепки в поиске):**")
+            for rt in detail["linked_relatives_todos"][:12]:
+                src = f" [{rt['source_ref']}]" if rt.get("source_ref") else ""
+                lines.append(f"  - {rt['related_name']} ({rt['relation_type']}): {rt['text']}{src}")
         if p.get("notes"):
             lines += ["", "## Семейные заметки из GEDCOM (учитывать как устное свидетельство)", p["notes"]]
 

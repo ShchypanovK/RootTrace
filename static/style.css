@@ -1809,3 +1809,23 @@ input:focus, select:focus, textarea:focus {
   border: 1px solid #86efac !important;
   font-weight: 700 !important;
 }
+
+.family-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.family-card-head h3 { margin: 0; }
+.link-rel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
