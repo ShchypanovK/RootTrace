@@ -75,7 +75,7 @@ ensure_dirs()
 ensure_standalone_workspace()
 cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.0.8")
+app = FastAPI(title="RootTrace", version="1.0.9")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -562,6 +562,155 @@ def api_get_agent_run(tree_id: str, run_id: str):
 def api_stop_agent_run(tree_id: str, run_id: str):
     stopped = stop_cli_run(tree_id, run_id)
     return {"stopped": stopped}
+
+# ---------------- v1.0.9: Sequential Batch Search Queue ----------------
+
+import threading as _bq_threading
+import time as _bq_time
+
+_BATCH_QUEUE_LOCK = _bq_threading.Lock()
+_BATCH_QUEUE_STATE: Dict[str, Any] = {
+    "running": False,
+    "stop_requested": False,
+    "current_index": -1,
+    "scope_mode": "person",
+    "items": [],
+}
+
+
+class BatchQueueItem(BaseModel):
+    tree_id: str
+    xref: str
+    full_name: str = ""
+
+
+class BatchQueueStartBody(BaseModel):
+    items: List[BatchQueueItem]
+    scope_mode: str = "person"
+    generations: int = 3
+    research_goal: str = ""
+
+
+def _batch_queue_worker(items: List[Dict[str, Any]], scope_mode: str, generations: int, research_goal: str):
+    for idx, item in enumerate(items):
+        with _BATCH_QUEUE_LOCK:
+            if _BATCH_QUEUE_STATE["stop_requested"]:
+                for rem in _BATCH_QUEUE_STATE["items"][idx:]:
+                    if rem["status"] == "pending":
+                        rem["status"] = "stopped"
+                break
+            _BATCH_QUEUE_STATE["current_index"] = idx
+            _BATCH_QUEUE_STATE["items"][idx]["status"] = "running"
+
+        tid = item["tree_id"]
+        xref = item["xref"]
+        try:
+            run = launch_cli_run(
+                tree_id=tid,
+                person_xref=xref,
+                research_goal=research_goal,
+                custom_command="",
+                quick_test=False,
+                scope_mode=scope_mode,
+                generations=generations,
+                surname_filter="",
+                refresh_mode=False,
+            )
+            run_id = run["id"]
+            with _BATCH_QUEUE_LOCK:
+                _BATCH_QUEUE_STATE["items"][idx]["run_id"] = run_id
+
+            while True:
+                _bq_time.sleep(1.5)
+                with _BATCH_QUEUE_LOCK:
+                    stop_req = _BATCH_QUEUE_STATE["stop_requested"]
+                if stop_req:
+                    try:
+                        stop_cli_run(tid, run_id)
+                    except Exception:
+                        pass
+                try:
+                    cur = get_agent_run(tid, run_id)
+                except Exception:
+                    break
+                st_val = cur.get("status") or "completed"
+                if st_val != "running":
+                    with _BATCH_QUEUE_LOCK:
+                        _BATCH_QUEUE_STATE["items"][idx]["status"] = st_val
+                    break
+        except Exception as exc:
+            with _BATCH_QUEUE_LOCK:
+                _BATCH_QUEUE_STATE["items"][idx]["status"] = "failed"
+                _BATCH_QUEUE_STATE["items"][idx]["error"] = str(exc)[:300]
+
+    with _BATCH_QUEUE_LOCK:
+        _BATCH_QUEUE_STATE["running"] = False
+        _BATCH_QUEUE_STATE["current_index"] = -1
+
+
+@app.get("/api/batch-queue")
+def api_get_batch_queue():
+    with _BATCH_QUEUE_LOCK:
+        return {
+            "running": _BATCH_QUEUE_STATE["running"],
+            "stop_requested": _BATCH_QUEUE_STATE["stop_requested"],
+            "current_index": _BATCH_QUEUE_STATE["current_index"],
+            "scope_mode": _BATCH_QUEUE_STATE["scope_mode"],
+            "items": [dict(x) for x in _BATCH_QUEUE_STATE["items"]],
+        }
+
+
+@app.post("/api/batch-queue/start")
+def api_start_batch_queue(body: BatchQueueStartBody):
+    if not body.items:
+        raise HTTPException(status_code=400, detail="Queue is empty.")
+    with _BATCH_QUEUE_LOCK:
+        if _BATCH_QUEUE_STATE["running"]:
+            raise HTTPException(status_code=409, detail="Batch queue is already running.")
+        prepared = [
+            {
+                "tree_id": it.tree_id,
+                "xref": it.xref,
+                "full_name": it.full_name or it.xref,
+                "status": "pending",
+                "run_id": "",
+                "error": "",
+            }
+            for it in body.items
+        ]
+        _BATCH_QUEUE_STATE["running"] = True
+        _BATCH_QUEUE_STATE["stop_requested"] = False
+        _BATCH_QUEUE_STATE["current_index"] = 0
+        _BATCH_QUEUE_STATE["scope_mode"] = body.scope_mode or "person"
+        _BATCH_QUEUE_STATE["items"] = prepared
+
+    t = _bq_threading.Thread(
+        target=_batch_queue_worker,
+        args=(prepared, body.scope_mode or "person", body.generations or 3, body.research_goal or ""),
+        daemon=True,
+    )
+    t.start()
+    return api_get_batch_queue()
+
+
+@app.post("/api/batch-queue/stop")
+def api_stop_batch_queue():
+    active_tid = ""
+    active_rid = ""
+    with _BATCH_QUEUE_LOCK:
+        _BATCH_QUEUE_STATE["stop_requested"] = True
+        idx = _BATCH_QUEUE_STATE["current_index"]
+        if 0 <= idx < len(_BATCH_QUEUE_STATE["items"]):
+            cur = _BATCH_QUEUE_STATE["items"][idx]
+            active_tid = cur.get("tree_id") or ""
+            active_rid = cur.get("run_id") or ""
+    if active_tid and active_rid:
+        try:
+            stop_cli_run(active_tid, active_rid)
+        except Exception:
+            pass
+    return api_get_batch_queue()
+
 
 
 @app.post("/api/trees/{tree_id}/persons/{person_xref}/prepare-share-docx")

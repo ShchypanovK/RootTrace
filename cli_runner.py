@@ -994,7 +994,7 @@ def start_cli_run(
 
                     try:
                         sync_artifact_ocr_files(tree_id, owner_xref)
-                        ingest_case_summary(tree_id, owner_xref)
+                        ingest_case_summary(tree_id, owner_xref, run_id=run_id)
                     except Exception:
                         pass
 
@@ -1055,7 +1055,7 @@ def start_cli_run(
                 STOPPED_RUNS.discard(run_id)
             try:
                 sync_artifact_ocr_files(tree_id, person_xref)
-                ingest_case_summary(tree_id, person_xref)
+                ingest_case_summary(tree_id, person_xref, run_id=run_id)
             except Exception:
                 pass
             update_agent_run(tree_id, run_id, status=status, exit_code=exit_code)
@@ -1226,7 +1226,7 @@ def start_ocr_run(tree_id: str, person_xref: str, artifact_id: str) -> Dict[str,
                 ACTIVE_PROCS.pop(run_id, None)
             try:
                 sync_artifact_ocr_files(tree_id, person_xref)
-                ingest_case_summary(tree_id, person_xref)
+                ingest_case_summary(tree_id, person_xref, run_id=run_id)
             except Exception:
                 pass
             update_agent_run(tree_id, run_id, status=status, exit_code=exit_code)

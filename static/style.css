@@ -1620,3 +1620,192 @@ input:focus, select:focus, textarea:focus {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   pointer-events: none;
 }
+
+
+/* -------- v1.0.9: Visual 3-Generation Family Mini-Tree -------- */
+.fam-mini-tree {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  margin-top: 4px;
+}
+.fam-row {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fam-parents-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.fam-node {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s, background 0.15s;
+  min-width: 0;
+}
+.fam-node:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.fam-node.fam-self {
+  cursor: default;
+  border: 1.5px solid var(--accent);
+  background: #fdf6e7;
+  flex: 1 1 140px;
+}
+.fam-node.fam-self:hover { background: #fdf6e7; }
+.fam-node.fam-spouse { flex: 1 1 140px; background: #faf6ef; }
+.fam-node.fam-missing {
+  cursor: default;
+  border-style: dashed;
+  border-color: #d6b67c;
+  background: #fdf9f0;
+  color: var(--muted);
+}
+.fam-node.fam-missing:hover { border-color: #d6b67c; background: #fdf9f0; }
+.fam-role {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  line-height: 1.2;
+}
+.fam-self .fam-role { color: var(--accent-hover); }
+.fam-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+  margin-top: 1px;
+  overflow-wrap: anywhere;
+}
+.fam-missing .fam-name { font-weight: 500; font-style: italic; color: var(--muted); }
+.fam-yrs { font-size: 11px; color: var(--muted); margin-top: 1px; }
+.fam-heart { align-self: center; color: var(--accent); font-size: 13px; flex-shrink: 0; }
+.fam-stem { width: 2px; height: 10px; background: var(--border); margin: 0 auto; }
+.fam-stem-top { position: relative; height: 12px; }
+.fam-stem-top::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -46px;
+  right: -46px;
+  height: 2px;
+  background: var(--border);
+}
+.fam-children-wrap {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+.fam-children-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.fam-children-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.fam-child-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.fam-child-chip:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-hover); }
+.fam-child-yr { font-size: 11px; color: var(--muted); }
+
+/* -------- v1.0.9: Batch Search Queue -------- */
+.person-row-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.bq-row-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.bq-row-btn:hover { border-color: var(--accent); color: var(--accent-hover); background: var(--accent-soft); }
+.bq-row-btn.in-queue { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.batch-queue-bar {
+  margin: 0 8px 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: #faf4e6;
+  border: 1px solid #d9c398;
+}
+.bq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  margin-bottom: 5px;
+}
+.bq-actions { display: flex; gap: 4px; }
+.btn-xs { padding: 2px 7px !important; font-size: 11.5px !important; border-radius: 5px !important; }
+.bq-items { display: flex; flex-wrap: wrap; gap: 4px; max-height: 78px; overflow-y: auto; }
+.bq-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.bq-chip.bq-st-running { border-color: var(--accent); background: #fff4d6; font-weight: 600; }
+.bq-chip.bq-st-completed { border-color: #5b9a6f; background: #e8f6ec; color: #1f5c33; }
+.bq-chip.bq-st-failed, .bq-chip.bq-st-stopped { border-color: #c96a5b; background: #fdecea; color: #8c2a1e; }
+.bq-rm { font-weight: 700; color: var(--muted); margin-left: 2px; }
+.bq-rm:hover { color: #b91c1c; }
+
+/* -------- v1.0.9: "New" Diff Badge -------- */
+.pill-new {
+  background: #dcfce7 !important;
+  color: #166534 !important;
+  border: 1px solid #86efac !important;
+  font-weight: 700 !important;
+}

@@ -20,6 +20,9 @@ const state = {
   currentQuickLinks: [],
   showAllDbs: false,
   ocrArtifactId: null,
+  batchQueue: [],
+  batchQueueRunning: false,
+  batchPollTimer: null,
 };
 
 function t(key, vars = null) {
@@ -809,7 +812,10 @@ async function loadPersons() {
               ${p.todo_open_count > 0 ? `<span class="pill-mini pill-ok">${esc(t("pillTodoOpen"))}${p.todo_open_count}</span>` : ""}
             </div>
           </div>
-          ${directBadge}
+          <div class="person-row-right">
+            ${directBadge}
+            <button type="button" class="bq-row-btn ${isInBatchQueue(state.activeTreeId, p.xref) ? "in-queue" : ""}" title="${esc(isInBatchQueue(state.activeTreeId, p.xref) ? t("bqToggleRem") : t("bqToggleAdd"))}" onclick="event.stopPropagation(); toggleBatchQueueItem('${esc(state.activeTreeId)}', '${esc(p.xref)}', '${esc(p.full_name)}')">${isInBatchQueue(state.activeTreeId, p.xref) ? "✓" : "＋"}</button>
+          </div>
         </div>
       `;
     })
@@ -916,6 +922,14 @@ function renderFamilyReportBox(files, summary, isRunning = false) {
   const checkedStr = summary && summary.last_checked_at ? `${t("reportChecked")}${fmtNiceDate(summary.last_checked_at)}` : t("reportHeroMetaSaved");
   const metaParts = [checkedStr];
   if (reqCount > 0) metaParts.push(`${t("reportDrafts")}${reqCount}`);
+  const newTodos = (summary && summary.new_todos_count) || 0;
+  const newLogs = (summary && summary.new_logs_count) || 0;
+  if (newTodos > 0 || newLogs > 0) {
+    const bits = [];
+    if (newTodos > 0) bits.push(`+${newTodos} ${t("reportNewFacts")}`);
+    if (newLogs > 0) bits.push(`+${newLogs} ${t("reportNewLogs")}`);
+    metaParts.push(`${t("reportNewDiff")}${bits.join(" · ")}`);
+  }
 
   $("reportHeroTitle").textContent = hasHtml || hasMd ? t("reportHeroTitleOpen") : t("reportHeroTitleSummary");
   $("reportHeroMeta").textContent = metaParts.join(" · ");
@@ -1213,21 +1227,41 @@ function renderPersonWorkspace(d, opts = {}) {
     if (p.religion_ethnicity) famLines.push(`<div><span class="muted">${esc(t("lblReligion"))}:</span> ${esc(p.religion_ethnicity)}</div>`);
     if (!famLines.length) famLines.push(`<div class="muted">${esc(t("standaloneInfo"))}</div>`);
   } else {
-    const mkLink = (rel, role) => {
-      if (!rel) return `<div><span class="muted">${role}:</span> ${esc(t("unknown"))}</div>`;
-      return `<div><span class="muted">${role}:</span> <span class="rel-link" onclick="selectPerson('${esc(rel.xref)}')">${esc(rel.full_name)}</span> (${esc(rel.birth_year || "?")})</div>`;
+    const fmtYrs = (obj) => {
+      if (!obj) return "";
+      const b = obj.birth_year || "?";
+      const dd = obj.death_year || "";
+      return dd ? `${b}–${dd}` : `${b}`;
     };
-    famLines.push(mkLink(d.father, t("lblFather")));
-    famLines.push(mkLink(d.mother, t("lblMother")));
-    if (d.spouses.length) d.spouses.forEach((s) => famLines.push(mkLink(s, t("lblSpouse"))));
-    if (d.children.length) {
-      const chHtml = d.children
-        .map((c) => `<span class="rel-link" onclick="selectPerson('${esc(c.xref)}')">${esc(c.full_name)}</span> (${esc(c.birth_year || "?")})`)
-        .join(", ");
-      famLines.push(`<div><span class="muted">${esc(t("lblChildren"))}:</span> ${chHtml}</div>`);
+    const mkParentNode = (rel, role) => {
+      if (!rel) {
+        return `<div class="fam-node fam-missing"><span class="fam-role">${esc(role)}</span><span class="fam-name">${esc(t("famUnknownParent"))}</span></div>`;
+      }
+      return `<button type="button" class="fam-node fam-parent" onclick="selectPerson('${esc(rel.xref)}')"><span class="fam-role">${esc(role)}</span><span class="fam-name">${esc(rel.full_name)}</span><span class="fam-yrs">${esc(fmtYrs(rel))}</span></button>`;
+    };
+    const parentsRow = `<div class="fam-row fam-parents-row">${mkParentNode(d.father, t("lblFather"))}${mkParentNode(d.mother, t("lblMother"))}</div>`;
+    const selfNode = `<div class="fam-node fam-self"><span class="fam-role">${esc(t("famSelfTag"))}</span><span class="fam-name">${esc(p.full_name)}</span><span class="fam-yrs">${esc(fmtYrs(p))}</span></div>`;
+    const spousesHtml = (d.spouses || [])
+      .map(
+        (s) =>
+          `<span class="fam-heart" aria-hidden="true">♥</span><button type="button" class="fam-node fam-spouse" onclick="selectPerson('${esc(s.xref)}')"><span class="fam-role">${esc(t("lblSpouse"))}</span><span class="fam-name">${esc(s.full_name)}</span><span class="fam-yrs">${esc(fmtYrs(s))}</span></button>`
+      )
+      .join("");
+    const selfRow = `<div class="fam-row fam-self-row">${selfNode}${spousesHtml}</div>`;
+    let childrenBlock = "";
+    if ((d.children || []).length) {
+      const chChips = d.children
+        .map(
+          (c) =>
+            `<button type="button" class="fam-child-chip" onclick="selectPerson('${esc(c.xref)}')"><span>${esc(c.full_name)}</span><span class="fam-child-yr">${esc(c.birth_year || "?")}</span></button>`
+        )
+        .join("");
+      childrenBlock = `<div class="fam-stem"></div><div class="fam-children-wrap"><div class="fam-children-label">${esc(t("lblChildren"))} (${d.children.length})</div><div class="fam-children-list">${chChips}</div></div>`;
     }
+    famLines.push(`<div class="fam-mini-tree">${parentsRow}<div class="fam-stem fam-stem-top"></div>${selfRow}${childrenBlock}</div>`);
   }
   $("pFamilyLinks").innerHTML = famLines.join("");
+  syncQueueCurrentButton();
 
   // Geo-routing badges
   const geoLabels = (d.geo && d.geo.labels) || [];
@@ -1394,7 +1428,7 @@ function renderPersonWorkspace(d, opts = {}) {
           return `
           <div class="log-card">
             <div>
-              <strong>${esc(s.source_name)}</strong> <span class="pill-mini ${om.cls}">${esc(om.text)}</span>${linkHtml}
+              <strong>${esc(s.source_name)}</strong> <span class="pill-mini ${om.cls}">${esc(om.text)}</span>${s.is_new ? ` <span class="pill-mini pill-new">${esc(t("pillNew"))}</span>` : ""}${linkHtml}
               <div class="muted">${esc(s.query_text || "")} ${s.notes ? "· " + esc(s.notes) : ""}</div>
             </div>
             <div class="muted">${esc(fmtNiceDate(s.checked_at) || s.checked_at)}</div>
@@ -2239,7 +2273,7 @@ function renderTreeTodos(todos) {
           <div class="todo-left">
             <input type="checkbox" ${checkedAttr} onchange="toggleTreeTodoItem('${esc(td.id)}', this.checked)" title="${esc(t("todoCheckTitle"))}">
             <div>
-              <div class="todo-text">${esc(td.text)}</div>
+              <div class="todo-text">${td.is_new ? `<span class="pill-mini pill-new">${esc(t("pillNew"))}</span> ` : ""}${esc(td.text)}</div>
               <div class="todo-meta">
                 <span class="pill-mini">${esc(td.confidence || "single-source")}</span>
                 ${linkHtml}
@@ -2824,3 +2858,176 @@ if ($("btnCheckUpdates")) {
   });
   window.addEventListener("scroll", () => { if (tipEl) tipEl.classList.add("hidden"); }, true);
 })();
+
+
+/* ---------------- v1.0.9: Batch Search Queue ---------------- */
+
+function isInBatchQueue(treeId, xref) {
+  return (state.batchQueue || []).some((it) => it.tree_id === treeId && it.xref === xref);
+}
+
+function syncQueueCurrentButton() {
+  const btn = $("btnQueueCurrent");
+  if (!btn || !state.activeTreeId || !state.activePersonXref) return;
+  const inQ = isInBatchQueue(state.activeTreeId, state.activePersonXref);
+  btn.textContent = inQ ? t("btnQueueCurrentIn") : t("btnQueueCurrent");
+  btn.classList.toggle("btn-accent-outline", inQ);
+  btn.classList.toggle("btn-secondary", !inQ);
+}
+
+function toggleBatchQueueItem(treeId, xref, fullName) {
+  if (state.batchQueueRunning) return;
+  const idx = state.batchQueue.findIndex((it) => it.tree_id === treeId && it.xref === xref);
+  if (idx >= 0) {
+    state.batchQueue.splice(idx, 1);
+  } else {
+    state.batchQueue.push({ tree_id: treeId, xref, full_name: fullName || xref, status: "pending", run_id: "", error: "" });
+  }
+  renderBatchQueueBar();
+  syncQueueCurrentButton();
+  document.querySelectorAll(".person-row").forEach((row) => {
+    const rx = row.getAttribute("data-xref");
+    const b = row.querySelector(".bq-row-btn");
+    if (!b || !rx) return;
+    const inQ = isInBatchQueue(state.activeTreeId, rx);
+    b.classList.toggle("in-queue", inQ);
+    b.textContent = inQ ? "✓" : "＋";
+    b.title = inQ ? t("bqToggleRem") : t("bqToggleAdd");
+  });
+}
+window.toggleBatchQueueItem = toggleBatchQueueItem;
+
+function renderBatchQueueBar() {
+  const bar = $("batchQueueBar");
+  const titleEl = $("bqTitle");
+  const itemsEl = $("bqItems");
+  const btnStart = $("btnStartQueue");
+  const btnStop = $("btnStopQueue");
+  const btnClear = $("btnClearQueue");
+  if (!bar || !itemsEl) return;
+
+  const items = state.batchQueue || [];
+  if (!items.length && !state.batchQueueRunning) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+
+  if (state.batchQueueRunning) {
+    const done = items.filter((x) => x.status === "completed" || x.status === "failed" || x.status === "stopped").length;
+    titleEl.textContent = `${t("bqRunningPrefix")}${done}/${items.length}`;
+  } else {
+    titleEl.textContent = `${t("bqTitlePrefix")}${items.length}`;
+  }
+
+  btnStart.classList.toggle("hidden", state.batchQueueRunning || !items.length);
+  btnStop.classList.toggle("hidden", !state.batchQueueRunning);
+  btnClear.disabled = state.batchQueueRunning;
+
+  const iconMap = { pending: "⏳", running: "▶", completed: "✓", failed: "✕", stopped: "■" };
+  itemsEl.innerHTML = items
+    .map((it) => {
+      const st = it.status || "pending";
+      const icon = iconMap[st] || "⏳";
+      const rmBtn = !state.batchQueueRunning
+        ? `<span class="bq-rm" onclick="event.stopPropagation(); toggleBatchQueueItem('${esc(it.tree_id)}', '${esc(it.xref)}', '${esc(it.full_name)}')">×</span>`
+        : "";
+      return `<div class="bq-chip bq-st-${esc(st)}" onclick="openQueuedPerson('${esc(it.tree_id)}', '${esc(it.xref)}')"><span>${icon} ${esc(it.full_name)}</span>${rmBtn}</div>`;
+    })
+    .join("");
+}
+
+async function openQueuedPerson(treeId, xref) {
+  if (treeId && treeId !== state.activeTreeId) {
+    state.activeTreeId = treeId;
+    await loadPersons();
+  }
+  if (xref) selectPerson(xref);
+}
+window.openQueuedPerson = openQueuedPerson;
+
+async function pollBatchQueueStatus() {
+  try {
+    const q = await api("/api/batch-queue");
+    const wasRunning = state.batchQueueRunning;
+    state.batchQueueRunning = Boolean(q.running);
+    if (q.items && q.items.length) {
+      state.batchQueue = q.items;
+    }
+    renderBatchQueueBar();
+    syncQueueCurrentButton();
+    if (!q.running && state.batchPollTimer) {
+      clearInterval(state.batchPollTimer);
+      state.batchPollTimer = null;
+      if (wasRunning) {
+        await loadPersons();
+        if (state.activePersonXref) {
+          await refreshCurrentPersonData();
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+if ($("btnQueueCurrent")) {
+  $("btnQueueCurrent").addEventListener("click", () => {
+    if (!state.activeTreeId || !state.activePersonXref) return;
+    toggleBatchQueueItem(state.activeTreeId, state.activePersonXref, state.activePersonName || state.activePersonXref);
+  });
+}
+
+if ($("btnStartQueue")) {
+  $("btnStartQueue").addEventListener("click", async () => {
+    if (!state.batchQueue.length || state.batchQueueRunning) return;
+    try {
+      const scopeMode = $("agentScopeMode") ? $("agentScopeMode").value : "person";
+      const goal = $("agentGoal") ? $("agentGoal").value.trim() : "";
+      const q = await api("/api/batch-queue/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: state.batchQueue.map((it) => ({ tree_id: it.tree_id, xref: it.xref, full_name: it.full_name })),
+          scope_mode: scopeMode,
+          research_goal: goal,
+        }),
+      });
+      state.batchQueueRunning = Boolean(q.running);
+      state.batchQueue = q.items || state.batchQueue;
+      renderBatchQueueBar();
+      if (!state.batchPollTimer) {
+        state.batchPollTimer = setInterval(pollBatchQueueStatus, 3000);
+      }
+    } catch (err) {
+      alert(err.message || String(err));
+    }
+  });
+}
+
+if ($("btnStopQueue")) {
+  $("btnStopQueue").addEventListener("click", async () => {
+    try {
+      await api("/api/batch-queue/stop", { method: "POST" });
+      await pollBatchQueueStatus();
+    } catch (_) {}
+  });
+}
+
+if ($("btnClearQueue")) {
+  $("btnClearQueue").addEventListener("click", () => {
+    if (state.batchQueueRunning) return;
+    state.batchQueue = [];
+    renderBatchQueueBar();
+    syncQueueCurrentButton();
+    document.querySelectorAll(".bq-row-btn").forEach((b) => {
+      b.classList.remove("in-queue");
+      b.textContent = "＋";
+      b.title = t("bqToggleAdd");
+    });
+  });
+}
+
+pollBatchQueueStatus().then(() => {
+  if (state.batchQueueRunning && !state.batchPollTimer) {
+    state.batchPollTimer = setInterval(pollBatchQueueStatus, 3000);
+  }
+});

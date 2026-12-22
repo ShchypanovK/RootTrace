@@ -327,6 +327,11 @@ def _init_tree_schema(conn: sqlite3.Connection) -> None:
     log_cols = {r[1] for r in conn.execute("PRAGMA table_info(search_log)").fetchall()}
     if "source_url" not in log_cols:
         conn.execute("ALTER TABLE search_log ADD COLUMN source_url TEXT")
+    if "run_id" not in log_cols:
+        conn.execute("ALTER TABLE search_log ADD COLUMN run_id TEXT DEFAULT ''")
+    td_cols = {r[1] for r in conn.execute("PRAGMA table_info(tree_todos)").fetchall()}
+    if "run_id" not in td_cols:
+        conn.execute("ALTER TABLE tree_todos ADD COLUMN run_id TEXT DEFAULT ''")
     art_cols = {r[1] for r in conn.execute("PRAGMA table_info(artifacts)").fetchall()}
     if "ocr_text" not in art_cols:
         conn.execute("ALTER TABLE artifacts ADD COLUMN ocr_text TEXT")
@@ -961,7 +966,22 @@ def get_person_detail(tree_id: str, person_xref: str) -> Dict[str, Any]:
             for f in (rep_html, rep_md)
             if f.is_file()
         ]
-        completed_times = [r["finished_at"] for r in agent_runs if r.get("status") == "completed" and r.get("finished_at")]
+        completed_runs = [r for r in agent_runs if r.get("status") == "completed"]
+        latest_diff_run_id = completed_runs[0]["id"] if len(completed_runs) >= 2 else ""
+        new_todos_count = 0
+        new_logs_count = 0
+        for td in tree_todos:
+            is_new = bool(latest_diff_run_id and (td.get("run_id") or "") == latest_diff_run_id)
+            td["is_new"] = is_new
+            if is_new:
+                new_todos_count += 1
+        for sl in search_logs:
+            is_new = bool(latest_diff_run_id and (sl.get("run_id") or "") == latest_diff_run_id)
+            sl["is_new"] = is_new
+            if is_new:
+                new_logs_count += 1
+
+        completed_times = [r["finished_at"] for r in completed_runs if r.get("finished_at")]
         all_times = sorted(report_mtimes + completed_times)
         case_summary = {
             "is_researched": bool(rep_html.is_file() or rep_md.is_file() or completed_times or artifacts),
@@ -969,6 +989,9 @@ def get_person_detail(tree_id: str, person_xref: str) -> Dict[str, Any]:
             "agent_report_md": "final-report.md" if rep_md.is_file() else "",
             "requests_count": sum(1 for f in case_files if f["rel_path"].startswith("requests/")),
             "last_checked_at": all_times[-1] if all_times else "",
+            "completed_runs_count": len(completed_runs),
+            "new_todos_count": new_todos_count,
+            "new_logs_count": new_logs_count,
         }
 
         return {
@@ -1689,7 +1712,7 @@ def delete_tree_todo(tree_id: str, todo_id: str) -> None:
 
 # ---------------- v0.8.0: Auto-Ingest Agent search_summary.json / search-log.csv ----------------
 
-def ingest_case_summary(tree_id: str, person_xref: str, force: bool = False) -> Dict[str, int]:
+def ingest_case_summary(tree_id: str, person_xref: str, force: bool = False, run_id: str = "") -> Dict[str, int]:
     """Read search_summary.json (and fallback search-log.csv) from a case folder and populate search_log, tree_todos, and place_cache."""
     cdir = get_case_dir(tree_id, person_xref)
     summary_file = cdir / "search_summary.json"
@@ -1753,6 +1776,14 @@ def ingest_case_summary(tree_id: str, person_xref: str, force: bool = False) -> 
     conn = _connect_tree_db(tdir)
     try:
         _init_tree_schema(conn)
+        eff_run_id = (run_id or "").strip()
+        if not eff_run_id:
+            lr = conn.execute(
+                "SELECT id FROM agent_runs WHERE person_xref = ? AND status = 'completed' ORDER BY started_at DESC LIMIT 1",
+                (person_xref,),
+            ).fetchone()
+            if lr:
+                eff_run_id = lr["id"]
         for src in checked_sources:
             sname = (src.get("source_name") or src.get("source") or "").strip()
             if not sname:
@@ -1784,10 +1815,10 @@ def ingest_case_summary(tree_id: str, person_xref: str, force: bool = False) -> 
             else:
                 conn.execute(
                     """
-                    INSERT INTO search_log (id, person_xref, source_name, query_text, outcome, notes, source_url, checked_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO search_log (id, person_xref, source_name, query_text, outcome, notes, source_url, checked_at, run_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (f"log_{uuid.uuid4().hex[:10]}", person_xref, sname, qtxt, outcome, notes, surl, now),
+                    (f"log_{uuid.uuid4().hex[:10]}", person_xref, sname, qtxt, outcome, notes, surl, now, eff_run_id),
                 )
                 logs_added += 1
 
@@ -1802,8 +1833,8 @@ def ingest_case_summary(tree_id: str, person_xref: str, force: bool = False) -> 
             if not ex:
                 conn.execute(
                     """
-                    INSERT INTO tree_todos (id, person_xref, fact_type, text, source_ref, source_url, confidence, is_done, created_at, done_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL)
+                    INSERT INTO tree_todos (id, person_xref, fact_type, text, source_ref, source_url, confidence, is_done, created_at, done_at, run_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?)
                     """,
                     (
                         f"todo_{uuid.uuid4().hex[:10]}",
@@ -1814,6 +1845,7 @@ def ingest_case_summary(tree_id: str, person_xref: str, force: bool = False) -> 
                         (td.get("source_url") or td.get("url") or "").strip(),
                         (td.get("confidence") or "single-source").strip()[:40],
                         now,
+                        eff_run_id,
                     ),
                 )
                 todos_added += 1
