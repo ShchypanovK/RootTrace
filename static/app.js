@@ -1854,7 +1854,9 @@ function renderQuickLinks() {
     .map((l) => {
       const cls = l.matched === false ? "quick-link-extra" : "";
       const copyAttr = l.copy_text ? ` onclick="if(navigator.clipboard) navigator.clipboard.writeText('${esc(l.copy_text)}').catch(()=>{})"` : "";
-      return `<a class="${cls}" href="${esc(l.url)}" target="_blank" rel="noopener"${copyAttr}>🔍 ${esc(l.source)}</a>`;
+      const tipText = l.tooltip_key ? t(l.tooltip_key) : (l.tooltip || "");
+      const tipAttr = tipText ? ` title="${esc(tipText)}" data-tooltip="${esc(tipText)}"` : "";
+      return `<a class="${cls}" href="${esc(l.url)}" target="_blank" rel="noopener"${copyAttr}${tipAttr}>🔍 ${esc(l.source)}</a>`;
     })
     .join("");
 }
@@ -2776,3 +2778,49 @@ if ($("btnCheckUpdates")) {
     }
   });
 }
+
+
+/* Instant floating hover tooltip for [data-tooltip] elements (never clipped by overflow scroll) */
+(function initInstantTooltips() {
+  let tipEl = null;
+  function ensureTip() {
+    if (!tipEl) {
+      tipEl = document.createElement("div");
+      tipEl.id = "rtHoverTooltip";
+      tipEl.className = "rt-hover-tooltip hidden";
+      document.body.appendChild(tipEl);
+    }
+    return tipEl;
+  }
+  function positionTip(target) {
+    const el = ensureTip();
+    const rect = target.getBoundingClientRect();
+    el.classList.remove("hidden");
+    const tipRect = el.getBoundingClientRect();
+    let top = rect.top - tipRect.height - 8;
+    if (top < 8) top = rect.bottom + 8;
+    let left = rect.left + (rect.width - tipRect.width) / 2;
+    if (left < 8) left = 8;
+    if (left + tipRect.width > window.innerWidth - 8) {
+      left = Math.max(8, window.innerWidth - tipRect.width - 8);
+    }
+    el.style.top = `${Math.round(top)}px`;
+    el.style.left = `${Math.round(left)}px`;
+  }
+  document.addEventListener("mouseover", (ev) => {
+    const target = ev.target && ev.target.closest ? ev.target.closest("[data-tooltip]") : null;
+    if (!target) return;
+    const text = target.getAttribute("data-tooltip");
+    if (!text) return;
+    const el = ensureTip();
+    el.textContent = text;
+    positionTip(target);
+  });
+  document.addEventListener("mouseout", (ev) => {
+    const target = ev.target && ev.target.closest ? ev.target.closest("[data-tooltip]") : null;
+    if (!target || !tipEl) return;
+    if (ev.relatedTarget && target.contains(ev.relatedTarget)) return;
+    tipEl.classList.add("hidden");
+  });
+  window.addEventListener("scroll", () => { if (tipEl) tipEl.classList.add("hidden"); }, true);
+})();

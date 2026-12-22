@@ -1,9 +1,9 @@
-/* RootTrace v1.0.7 — Ukrainian (default) & English UI localization */
+/* RootTrace v1.0.8 — Ukrainian (default) & English UI localization */
 
 window.RT_I18N = {
   uk: {
-    appTitle: "RootTrace v1.0.7 — Архівний пошук за GEDCOM",
-    subtitle: "v1.0.7 · Multi-GEDCOM + Live CLI",
+    appTitle: "RootTrace v1.0.8 — Архівний пошук за GEDCOM",
+    subtitle: "v1.0.8 · Multi-GEDCOM + Live CLI",
     btnPlaceCacheTitle: "Довідник: Населений пункт → Парафія / Архів",
     btnSettingsTitle: "Налаштування CLI-агента та бекапи",
     secTrees: "Дерева (GEDCOM)",
@@ -57,6 +57,7 @@ window.RT_I18N = {
     secVariants: "Варіанти прізвища",
     secQuickSearch: "Швидкий пошук",
     btnShowAllDbs: "Показати всі бази",
+    tipSzukajVpn: "Якщо сайт не відкривається, спробуйте увімкнути VPN на Польщу.",
     btnOnlyRegion: "Лише за регіоном",
     lblCyrillic: "Кирилиця:",
     lblLatin: "Латиниця / польськ.:",
@@ -399,8 +400,8 @@ window.RT_I18N = {
     noTreesToExport: "Немає завантажених GEDCOM-дерев",
   },
   en: {
-    appTitle: "RootTrace v1.0.7 — Archival GEDCOM Research",
-    subtitle: "v1.0.7 · Multi-GEDCOM + Live CLI",
+    appTitle: "RootTrace v1.0.8 — Archival GEDCOM Research",
+    subtitle: "v1.0.8 · Multi-GEDCOM + Live CLI",
     btnPlaceCacheTitle: "Directory: Place → Parish / Archive",
     btnSettingsTitle: "CLI Agent Settings & Backups",
     secTrees: "Trees (GEDCOM)",
@@ -454,6 +455,7 @@ window.RT_I18N = {
     secVariants: "Surname Variants",
     secQuickSearch: "Quick Search",
     btnShowAllDbs: "Show all databases",
+    tipSzukajVpn: "If the site does not open, try turning on a VPN set to Poland.",
     btnOnlyRegion: "Region only",
     lblCyrillic: "Cyrillic:",
     lblLatin: "Latin / Polish:",

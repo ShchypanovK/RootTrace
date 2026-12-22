@@ -1605,3 +1605,18 @@ input:focus, select:focus, textarea:focus {
   resize: vertical;
   overflow-y: auto;
 }
+
+.rt-hover-tooltip {
+  position: fixed;
+  z-index: 9999;
+  max-width: 290px;
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: #2b211a;
+  color: #fdf8ee;
+  border: 1px solid #b88b3d;
+  font-size: 12.5px;
+  line-height: 1.35;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}

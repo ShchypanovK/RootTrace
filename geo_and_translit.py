@@ -638,6 +638,17 @@ def build_routed_databases(
             "era_min_birth": 1840,
             "era_max_birth": 1901,
         },
+        {
+            "id": "inkeri_rep",
+            "source": "Инкери.ру (репрессии финнов)",
+            "url": f"https://www.google.com/search?q={quote_plus('site:www.inkeri.ru/rep/peoples ' + surn)}",
+            "regions": {"ru"},
+            "agy_searchable": True,
+            "agy_hint": "Инкери.ру (`site:www.inkeri.ru/rep/peoples` / `inkeri.ru/rep/` — открытая база репрессированных финнов и ингерманландцев в СССР, карточки на русском и финском языках)",
+            "group": "ru",
+            "era_min_birth": 1860,
+            "era_max_birth": 1940,
+        },
 
         # ---- Ukraine / Belarus / Moldova / Baltics ----
         {
@@ -713,8 +724,9 @@ def build_routed_databases(
             "source": f"Szukaj w Archiwach ({pol_surn})",
             "url": f"https://www.szukajwarchiwach.gov.pl/wyszukiwarka?q={quote_plus(pol_surn)}",
             "regions": {"pl", "ua", "by_lt_md"},
-            "agy_searchable": True,
-            "agy_hint": "Szukaj w Archiwach (`szukajwarchiwach.gov.pl` — государственные архивы Польши, сканы и описи; искать по польским/латинским вариантам фамилии и названию населённого пункта)",
+            "agy_searchable": False,
+            "agy_hint": "",
+            "tooltip_key": "tipSzukajVpn",
             "group": "pl",
         },
         {
@@ -922,8 +934,8 @@ def build_routed_databases(
         if "all" in db_regs:
             matched = True
         elif geo["geo_unknown"]:
-            # When no location is set in GEDCOM/form, show core + major Imperial/Russian/Jewish bases by default
-            matched = db["group"] in ("core", "ru") or (has_jewishgen_account and db["id"] in ("jewishgen", "archival_name"))
+            # When no geographic location is specified, search across ALL available databases
+            matched = True
         else:
             matched = bool(db_regs & active_regions)
 
@@ -945,6 +957,7 @@ def build_routed_databases(
             "source": db["source"],
             "url": db["url"],
             "copy_text": db.get("copy_text", ""),
+            "tooltip_key": db.get("tooltip_key", ""),
             "matched": matched,
             "group": db["group"],
         })
@@ -991,6 +1004,7 @@ def build_routed_databases(
         "nashi_predki": 67,
         "svrt": 68,
         "duhovenstvo": 69,
+        "inkeri_rep": 70,
     }
     quick_links.sort(key=lambda item: db_order.get(item["id"], 99))
 
