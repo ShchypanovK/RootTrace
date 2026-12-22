@@ -1,9 +1,9 @@
-/* RootTrace v1.1.0 — Ukrainian (default) & English UI localization */
+/* RootTrace v1.1.1 — Ukrainian (default) & English UI localization */
 
 window.RT_I18N = {
   uk: {
-    appTitle: "RootTrace v1.1.0 — Архівний пошук за GEDCOM",
-    subtitle: "v1.1.0 · Multi-GEDCOM + Live CLI",
+    appTitle: "RootTrace v1.1.1 — Архівний пошук за GEDCOM",
+    subtitle: "v1.1.1 · Multi-GEDCOM + Live CLI",
     btnPlaceCacheTitle: "Довідник: Населений пункт → Парафія / Архів",
     btnSettingsTitle: "Налаштування CLI-агента та бекапи",
     secTrees: "Дерева (GEDCOM)",
@@ -434,8 +434,8 @@ window.RT_I18N = {
     noTreesToExport: "Немає завантажених GEDCOM-дерев",
   },
   en: {
-    appTitle: "RootTrace v1.1.0 — Archival GEDCOM Research",
-    subtitle: "v1.1.0 · Multi-GEDCOM + Live CLI",
+    appTitle: "RootTrace v1.1.1 — Archival GEDCOM Research",
+    subtitle: "v1.1.1 · Multi-GEDCOM + Live CLI",
     btnPlaceCacheTitle: "Directory: Place → Parish / Archive",
     btnSettingsTitle: "CLI Agent Settings & Backups",
     secTrees: "Trees (GEDCOM)",
