@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 APP_REPO = "ShchypanovK/RootTrace"
 SKILL_REPO = "DenisSergeevitch/ex-ussr-kinship-research"
 

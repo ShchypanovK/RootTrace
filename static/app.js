@@ -1357,7 +1357,7 @@ function renderPersonWorkspace(d, opts = {}) {
           const thumbCls = linkedArt ? "gedcom-media-thumb gedcom-media-thumb-clickable" : "gedcom-media-thumb";
           return `
             <div class="gedcom-media-card">
-              ${isHttp ? `<img class="${thumbCls}" src="${esc(m.file)}" alt="preview" ${thumbClick} onerror="this.style.display='none'">` : ""}
+              ${isHttp ? `<img class="${thumbCls}" src="${esc(m.file)}" alt="preview" ${thumbClick} onerror="this.outerHTML='<div class=\'gedcom-media-thumb-broken\' title=\''+this.dataset.errtip+'\'>🔒</div>'" data-errtip="${esc(t("gedMediaExpiredTip"))}">` : ""}
               <div class="gedcom-media-info">
                 <div><strong>${esc(title)}</strong> ${badge}</div>
                 <div class="gedcom-media-actions">
@@ -1365,7 +1365,8 @@ function renderPersonWorkspace(d, opts = {}) {
                     ? `<span class="pill-mini pill-ok">${esc(t("gedMediaInArt"))}</span>
                        <button type="button" class="btn btn-accent-outline btn-xs" onclick="openOcrViewer('${esc(linkedArt.id)}')">${esc(t("btnInspectShort"))}</button>`
                     : `<button type="button" class="btn btn-secondary btn-xs" onclick="importGedcomMedia(${idx}, false)">${esc(t("btnGedImport"))}</button>
-                       <button type="button" class="btn btn-primary btn-xs" onclick="importGedcomMedia(${idx}, true)">${esc(t("btnGedImportOcr"))}</button>`}
+                       <button type="button" class="btn btn-primary btn-xs" onclick="importGedcomMedia(${idx}, true)">${esc(t("btnGedImportOcr"))}</button>
+                       ${isHttp ? `<a href="${esc(m.file)}" target="_blank" rel="noopener" class="btn btn-secondary btn-xs" style="text-decoration:none;">${esc(t("btnOpenSourceUrl"))}</a>` : ""}`}
                 </div>
               </div>
             </div>
@@ -1379,39 +1380,100 @@ function renderPersonWorkspace(d, opts = {}) {
   }
 
   $("cntArtifacts").textContent = d.artifacts.length;
-  $("artifactsList").innerHTML = d.artifacts.length
-    ? d.artifacts
-        .map((a) => {
-          const isImg = a.file_rel_path && /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.file_rel_path);
-          const canOcr = a.file_rel_path && /\.(png|jpe?g|webp|gif|bmp|tiff?|pdf)$/i.test(a.file_rel_path);
-          const fileUrl = a.file_rel_path
-            ? `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(p.xref)}/files/${a.file_rel_path}`
-            : "";
-          const ocrBlock = a.ocr_text
-            ? `<details class="ocr-details"><summary>${esc(t("ocrSummary"))} (${a.ocr_text.length} ${esc(t("ocrChars"))})</summary><pre class="ocr-pre">${esc(a.ocr_text)}</pre></details>`
+  const _artGroups = new Map();
+  (d.artifacts || []).forEach((a) => {
+    const gid = (a.group_id || "").trim();
+    if (gid) {
+      if (!_artGroups.has(gid)) _artGroups.set(gid, []);
+      _artGroups.get(gid).push(a);
+    }
+  });
+  const _renderedGroups = new Set();
+  const _artBlocks = [];
+  (d.artifacts || []).forEach((a) => {
+    const gid = (a.group_id || "").trim();
+    if (gid && (_artGroups.get(gid) || []).length >= 2) {
+      if (_renderedGroups.has(gid)) return;
+      _renderedGroups.add(gid);
+      const pages = [..._artGroups.get(gid)].sort((x, y) => (x.page_num || 0) - (y.page_num || 0));
+      const first = pages[0];
+      const gTitle = first.group_title || first.title;
+      const ocrCount = pages.filter((pg) => Boolean(pg.ocr_text)).length;
+      const pagesHtml = pages
+        .map((pg, idx) => {
+          const isImg = pg.file_rel_path && /\.(png|jpe?g|webp|gif|bmp)$/i.test(pg.file_rel_path);
+          const canOcr = pg.file_rel_path && /\.(png|jpe?g|webp|gif|bmp|tiff?|pdf)$/i.test(pg.file_rel_path);
+          const fileUrl = pg.file_rel_path
+            ? `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(p.xref)}/files/${pg.file_rel_path}`
             : "";
           return `
-            <div class="artifact-card">
-              <div style="flex:1;min-width:0;">
-                <div><strong>${esc(a.title)}</strong> <span class="pill-mini">${esc(a.artifact_type)}</span> <span class="pill-mini pill-ok">${esc(a.status)}</span> ${a.ocr_text ? `<span class="pill-mini pill-log-found">${esc(t("pillOcrDone"))}</span>` : ""}</div>
-                <div class="muted" style="margin-top:4px;">${esc(a.notes || "")}</div>
-                <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                  ${a.source_url ? `<a href="${esc(a.source_url)}" target="_blank" style="color:var(--accent);font-size:12px;">${esc(t("openLink"))}</a>` : ""}
-                  ${fileUrl ? `<a href="${esc(fileUrl)}" target="_blank" style="color:var(--accent);font-size:12px;">${esc(t("openFile"))}</a>` : ""}
-                  ${canOcr ? `<button type="button" class="btn btn-primary btn-xs" onclick="openOcrViewer('${esc(a.id)}')">${esc(t("btnViewOcr"))}</button>` : ""}
-                  ${canOcr ? `<button type="button" class="btn btn-accent-outline btn-xs" onclick="runArtifactOcr('${esc(a.id)}')">${esc(a.ocr_text ? t("btnRerunOcr") : t("btnRunOcr"))}</button>` : ""}
-                </div>
-                ${ocrBlock}
+            <div class="artifact-page-tile">
+              ${isImg
+                ? `<img src="${esc(fileUrl)}" class="artifact-page-thumb" alt="page" title="${esc(t("ocrClickHint"))}" onclick="openOcrViewer('${esc(pg.id)}')">`
+                : `<div class="artifact-page-thumb artifact-page-doc" onclick="${canOcr ? `openOcrViewer('${esc(pg.id)}')` : ""}">📄</div>`}
+              <div class="artifact-page-meta">
+                <span><strong>${esc(t("artPageShort"))} ${pg.page_num || idx + 1}</strong></span>
+                ${pg.ocr_text ? `<span class="pill-mini pill-log-found">OCR</span>` : ""}
               </div>
-              <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
-                ${isImg ? `<img src="${esc(fileUrl)}" class="artifact-thumb artifact-thumb-clickable" alt="preview" title="${esc(t("ocrClickHint"))}" onclick="openOcrViewer('${esc(a.id)}')">` : ""}
-                <button class="btn btn-danger btn-xs" title="${esc(t("btnDeleteArtifactTitle"))}" onclick="deleteArtifactItem('${esc(a.id)}')">✕</button>
+              <div class="artifact-page-actions">
+                ${canOcr ? `<button type="button" class="btn btn-secondary btn-xs" onclick="openOcrViewer('${esc(pg.id)}')" title="${esc(t("btnViewOcr"))}">👁</button>` : ""}
+                ${canOcr ? `<button type="button" class="btn btn-accent-outline btn-xs" onclick="runArtifactOcr('${esc(pg.id)}')" title="${esc(t("btnRunOcr"))}">OCR</button>` : ""}
+                <button type="button" class="btn btn-danger btn-xs" onclick="deleteArtifactItem('${esc(pg.id)}')" title="${esc(t("btnDeleteArtifactTitle"))}">✕</button>
               </div>
             </div>
           `;
         })
-        .join("")
-    : `<div class="muted">${esc(t("noArtifacts"))}</div>`;
+        .join("");
+      _artBlocks.push(`
+        <div class="artifact-card artifact-group-card">
+          <div class="artifact-group-head">
+            <div style="flex:1;min-width:0;">
+              <div>
+                <strong>📚 ${esc(gTitle)}</strong>
+                <span class="pill-mini pill-ok">${pages.length} ${esc(t("artPagesCount"))}</span>
+                <span class="pill-mini">${esc(first.artifact_type)}</span>
+                <span class="pill-mini pill-ok">${esc(first.status)}</span>
+                ${ocrCount ? `<span class="pill-mini pill-log-found">OCR: ${ocrCount}/${pages.length}</span>` : ""}
+              </div>
+              ${first.notes ? `<div class="muted" style="margin-top:4px;">${esc(first.notes)}</div>` : ""}
+            </div>
+            <button type="button" class="btn btn-danger btn-xs" title="${esc(t("btnDeleteGroup"))}" onclick="deleteArtifactGroup('${esc(gid)}')">✕ ${esc(t("btnDeleteGroup"))}</button>
+          </div>
+          <div class="artifact-pages-grid">${pagesHtml}</div>
+        </div>
+      `);
+      return;
+    }
+
+    const isImg = a.file_rel_path && /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.file_rel_path);
+    const canOcr = a.file_rel_path && /\.(png|jpe?g|webp|gif|bmp|tiff?|pdf)$/i.test(a.file_rel_path);
+    const fileUrl = a.file_rel_path
+      ? `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(p.xref)}/files/${a.file_rel_path}`
+      : "";
+    const ocrBlock = a.ocr_text
+      ? `<details class="ocr-details"><summary>${esc(t("ocrSummary"))} (${a.ocr_text.length} ${esc(t("ocrChars"))})</summary><pre class="ocr-pre">${esc(a.ocr_text)}</pre></details>`
+      : "";
+    _artBlocks.push(`
+      <div class="artifact-card">
+        <div style="flex:1;min-width:0;">
+          <div><strong>${esc(a.title)}</strong> <span class="pill-mini">${esc(a.artifact_type)}</span> <span class="pill-mini pill-ok">${esc(a.status)}</span> ${a.ocr_text ? `<span class="pill-mini pill-log-found">${esc(t("pillOcrDone"))}</span>` : ""}</div>
+          <div class="muted" style="margin-top:4px;">${esc(a.notes || "")}</div>
+          <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            ${a.source_url ? `<a href="${esc(a.source_url)}" target="_blank" style="color:var(--accent);font-size:12px;">${esc(t("openLink"))}</a>` : ""}
+            ${fileUrl ? `<a href="${esc(fileUrl)}" target="_blank" style="color:var(--accent);font-size:12px;">${esc(t("openFile"))}</a>` : ""}
+            ${canOcr ? `<button type="button" class="btn btn-primary btn-xs" onclick="openOcrViewer('${esc(a.id)}')">${esc(t("btnViewOcr"))}</button>` : ""}
+            ${canOcr ? `<button type="button" class="btn btn-accent-outline btn-xs" onclick="runArtifactOcr('${esc(a.id)}')">${esc(a.ocr_text ? t("btnRerunOcr") : t("btnRunOcr"))}</button>` : ""}
+          </div>
+          ${ocrBlock}
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+          ${isImg ? `<img src="${esc(fileUrl)}" class="artifact-thumb artifact-thumb-clickable" alt="preview" title="${esc(t("ocrClickHint"))}" onclick="openOcrViewer('${esc(a.id)}')">` : ""}
+          <button class="btn btn-danger btn-xs" title="${esc(t("btnDeleteArtifactTitle"))}" onclick="deleteArtifactItem('${esc(a.id)}')">✕</button>
+        </div>
+      </div>
+    `);
+  });
+  $("artifactsList").innerHTML = _artBlocks.length ? _artBlocks.join("") : `<div class="muted">${esc(t("noArtifacts"))}</div>`;
 
   // Place Cache hints banner
   const mpBox = $("pPlaceCacheBox");
@@ -1810,6 +1872,35 @@ $("btnCopyPrompt").addEventListener("click", async () => {
 
 /* ---------------- Artifacts, Search Logs & Letters ---------------- */
 
+function _updateArtMultiBar() {
+  const inp = $("artFile");
+  const bar = $("artMultiBar");
+  if (!inp || !bar) return;
+  const files = Array.from(inp.files || []).sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+  );
+  if (files.length >= 2) {
+    bar.classList.remove("hidden");
+    $("artMultiCount").textContent = `${t("artMultiSelected")}${files.length}`;
+    const preview = files.slice(0, 3).map((f) => f.name).join(", ") + (files.length > 3 ? ` … (+${files.length - 3})` : "");
+    $("artMultiNames").textContent = preview;
+    if ($("artTitle") && !$("artTitle").value.trim()) {
+      const firstStem = files[0].name.replace(/\.[^.]+$/, "").replace(/[_\s-]+0?1$/, "").replace(/_/g, " ").trim();
+      if (firstStem) $("artTitle").value = firstStem;
+    }
+  } else {
+    bar.classList.add("hidden");
+    if (files.length === 1 && $("artTitle") && !$("artTitle").value.trim()) {
+      const stem = files[0].name.replace(/\.[^.]+$/, "").replace(/_/g, " ").trim();
+      if (stem) $("artTitle").value = stem;
+    }
+  }
+}
+
+if ($("artFile")) {
+  $("artFile").addEventListener("change", _updateArtMultiBar);
+}
+
 $("artifactForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!state.activeTreeId || !state.activePersonXref) return;
@@ -1819,13 +1910,20 @@ $("artifactForm").addEventListener("submit", async (e) => {
   fd.append("status", $("artStatus").value);
   fd.append("source_url", $("artUrl").value.trim());
   fd.append("notes", $("artNotes").value.trim());
-  if ($("artFile").files[0]) fd.append("file", $("artFile").files[0]);
+  const grpChk = $("artGroupAsSingle");
+  fd.append("group_as_single", grpChk && grpChk.checked ? "true" : "false");
+  const files = Array.from(($("artFile") && $("artFile").files) || []).sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+  );
+  files.forEach((f) => fd.append("files", f));
 
   await api(
     `/api/trees/${state.activeTreeId}/persons/${encodeURIComponent(state.activePersonXref)}/artifacts`,
     { method: "POST", body: fd }
   );
   $("artifactForm").reset();
+  if ($("artGroupAsSingle")) $("artGroupAsSingle").checked = true;
+  if ($("artMultiBar")) $("artMultiBar").classList.add("hidden");
   await selectPerson(state.activePersonXref);
   await loadPersons();
 });
@@ -1833,6 +1931,14 @@ $("artifactForm").addEventListener("submit", async (e) => {
 window.deleteArtifactItem = async function (artifactId) {
   if (!state.activeTreeId) return;
   await api(`/api/trees/${state.activeTreeId}/artifacts/${artifactId}`, { method: "DELETE" });
+  await selectPerson(state.activePersonXref);
+  await loadPersons();
+};
+
+window.deleteArtifactGroup = async function (groupId) {
+  if (!state.activeTreeId || !groupId) return;
+  if (!confirm(t("confirmDeleteGroup"))) return;
+  await api(`/api/trees/${state.activeTreeId}/artifact-groups/${encodeURIComponent(groupId)}`, { method: "DELETE" });
   await selectPerson(state.activePersonXref);
   await loadPersons();
 };

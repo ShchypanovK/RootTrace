@@ -1,9 +1,9 @@
-/* RootTrace v1.1.1 — Ukrainian (default) & English UI localization */
+/* RootTrace v1.1.2 — Ukrainian (default) & English UI localization */
 
 window.RT_I18N = {
   uk: {
-    appTitle: "RootTrace v1.1.1 — Архівний пошук за GEDCOM",
-    subtitle: "v1.1.1 · Multi-GEDCOM + Live CLI",
+    appTitle: "RootTrace v1.1.2 — Архівний пошук за GEDCOM",
+    subtitle: "v1.1.2 · Multi-GEDCOM + Live CLI",
     btnPlaceCacheTitle: "Довідник: Населений пункт → Парафія / Архів",
     btnSettingsTitle: "Налаштування CLI-агента та бекапи",
     secTrees: "Дерева (GEDCOM)",
@@ -195,6 +195,14 @@ window.RT_I18N = {
     openLink: "Відкрити посилання",
     openFile: "Відкрити файл",
     noArtifacts: "Поки немає збережених артефактів.",
+    lblGroupAsSingle: "Об'єднати в один багатосторінковий документ",
+    artMultiSelected: "Обрано файлів: ",
+    artPagesCount: "стор.",
+    artPageShort: "Стор.",
+    btnDeleteGroup: "Видалити весь документ",
+    confirmDeleteGroup: "Видалити весь багатосторінковий документ (усі сторінки)?",
+    gedMediaExpiredTip: "Посилання GEDCOM застаріло (403) — експортуйте свіжий GEDCOM або завантажте файл вручну",
+    btnOpenSourceUrl: "🔗 Відкрити URL",
     phLogSource: "База / архів (напр. Geneteka) *",
     phLogQuery: "Запит (ПІБ / варіанти)",
     outNotFound: "Не знайдено",
@@ -434,8 +442,8 @@ window.RT_I18N = {
     noTreesToExport: "Немає завантажених GEDCOM-дерев",
   },
   en: {
-    appTitle: "RootTrace v1.1.1 — Archival GEDCOM Research",
-    subtitle: "v1.1.1 · Multi-GEDCOM + Live CLI",
+    appTitle: "RootTrace v1.1.2 — Archival GEDCOM Research",
+    subtitle: "v1.1.2 · Multi-GEDCOM + Live CLI",
     btnPlaceCacheTitle: "Directory: Place → Parish / Archive",
     btnSettingsTitle: "CLI Agent Settings & Backups",
     secTrees: "Trees (GEDCOM)",
@@ -627,6 +635,14 @@ window.RT_I18N = {
     openLink: "Open link",
     openFile: "Open file",
     noArtifacts: "No saved artifacts yet.",
+    lblGroupAsSingle: "Combine into one multi-page document",
+    artMultiSelected: "Files selected: ",
+    artPagesCount: "pp.",
+    artPageShort: "p.",
+    btnDeleteGroup: "Delete whole document",
+    confirmDeleteGroup: "Delete the entire multi-page document (all pages)?",
+    gedMediaExpiredTip: "GEDCOM link expired (403) — export a fresh GEDCOM or upload the file manually",
+    btnOpenSourceUrl: "🔗 Open URL",
     phLogSource: "Database / archive (e.g. Geneteka) *",
     phLogQuery: "Query (name / variants)",
     outNotFound: "Not found",

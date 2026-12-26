@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RootTrace v1.1.1 — Архівний пошук за GEDCOM</title>
-  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.1.1">
-  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.1.1">
-  <link rel="stylesheet" href="/static/style.css?v=1.1.1">
+  <title>RootTrace v1.1.2 — Архівний пошук за GEDCOM</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png?v=1.1.2">
+  <link rel="shortcut icon" href="/static/roottrace.ico?v=1.1.2">
+  <link rel="stylesheet" href="/static/style.css?v=1.1.2">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -15,7 +15,7 @@
       <div class="brand">
         <div class="brand-left">
           <h1>RootTrace</h1>
-          <span class="version" data-i18n="subtitle">v1.1.1 · Multi-GEDCOM + Live CLI</span>
+          <span class="version" data-i18n="subtitle">v1.1.2 · Multi-GEDCOM + Live CLI</span>
           <div class="lang-switch" role="group" aria-label="Language">
             <button type="button" id="btnLangUk" class="lang-btn active" onclick="setLanguage('uk')">UA</button>
             <button type="button" id="btnLangEn" class="lang-btn" onclick="setLanguage('en')">EN</button>
@@ -296,9 +296,17 @@
               <option value="contradicted" data-i18n="stContradicted">contradicted (суперечність)</option>
             </select>
             <input type="url" id="artUrl" data-i18n-ph="phArtUrl" placeholder="Посилання (якщо є)">
-            <input type="file" id="artFile" accept="image/*,.pdf,.txt,.html,.md">
+            <input type="file" id="artFile" multiple accept="image/*,.pdf,.txt,.html,.md">
             <input type="text" id="artNotes" data-i18n-ph="phArtNotes" placeholder="Коротка нотатка / архівний шифр">
             <button type="submit" class="btn btn-primary btn-sm" data-i18n="btnSaveArt">+ Зберегти артефакт</button>
+            <div id="artMultiBar" class="art-multi-bar hidden">
+              <span id="artMultiCount" class="pill-mini pill-ok"></span>
+              <label class="art-multi-check">
+                <input type="checkbox" id="artGroupAsSingle" checked>
+                <span data-i18n="lblGroupAsSingle">Об'єднати в один багатосторінковий документ</span>
+              </label>
+              <span id="artMultiNames" class="muted" style="font-size:11.5px;"></span>
+            </div>
           </form>
           <div id="gedcomMediaBox" class="gedcom-media-box hidden">
             <div class="gedcom-media-head">
@@ -731,7 +739,7 @@
     </div>
   </div>
 
-  <!-- Modal: Link Standalone Relatives (v1.1.1) -->
+  <!-- Modal: Link Standalone Relatives (v1.1.2) -->
   <div id="modalLinkRelative" class="modal hidden">
     <div class="modal-card" style="max-width:520px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
@@ -766,8 +774,8 @@
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=1.1.1"></script>
-  <script src="/static/app.js?v=1.1.1"></script>
+  <script src="/static/i18n.js?v=1.1.2"></script>
+  <script src="/static/app.js?v=1.1.2"></script>
     </div>
   </div>
 

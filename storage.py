@@ -344,6 +344,12 @@ def _init_tree_schema(conn: sqlite3.Connection) -> None:
     art_cols = {r[1] for r in conn.execute("PRAGMA table_info(artifacts)").fetchall()}
     if "ocr_text" not in art_cols:
         conn.execute("ALTER TABLE artifacts ADD COLUMN ocr_text TEXT")
+    if "group_id" not in art_cols:
+        conn.execute("ALTER TABLE artifacts ADD COLUMN group_id TEXT DEFAULT ''")
+    if "group_title" not in art_cols:
+        conn.execute("ALTER TABLE artifacts ADD COLUMN group_title TEXT DEFAULT ''")
+    if "page_num" not in art_cols:
+        conn.execute("ALTER TABLE artifacts ADD COLUMN page_num INTEGER DEFAULT 0")
     conn.commit()
 
 
@@ -1089,25 +1095,31 @@ def add_artifact(
     status: str,
     notes: str,
     file_rel_path: str = "",
+    group_id: str = "",
+    group_title: str = "",
+    page_num: int = 0,
 ) -> Dict[str, Any]:
     tdir = get_tree_dir(tree_id)
     art = {
         "id": f"art_{uuid.uuid4().hex[:8]}",
         "person_xref": person_xref,
-        "title": title.strip() or "Без названия",
+        "title": title.strip() or "Без назви",
         "artifact_type": artifact_type or "document",
         "source_url": source_url.strip(),
         "file_rel_path": file_rel_path,
         "status": status or "single-source",
         "notes": notes.strip(),
+        "group_id": (group_id or "").strip(),
+        "group_title": (group_title or "").strip(),
+        "page_num": int(page_num or 0),
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     conn = _connect_tree_db(tdir)
     try:
         conn.execute(
             """
-            INSERT INTO artifacts (id, person_xref, title, artifact_type, source_url, file_rel_path, status, notes, created_at)
-            VALUES (:id, :person_xref, :title, :artifact_type, :source_url, :file_rel_path, :status, :notes, :created_at)
+            INSERT INTO artifacts (id, person_xref, title, artifact_type, source_url, file_rel_path, status, notes, group_id, group_title, page_num, created_at)
+            VALUES (:id, :person_xref, :title, :artifact_type, :source_url, :file_rel_path, :status, :notes, :group_id, :group_title, :page_num, :created_at)
             """,
             art,
         )
@@ -1123,6 +1135,17 @@ def delete_artifact(tree_id: str, artifact_id: str) -> None:
     try:
         conn.execute("DELETE FROM artifacts WHERE id = ?", (artifact_id,))
         conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_artifact_group(tree_id: str, group_id: str) -> int:
+    tdir = get_tree_dir(tree_id)
+    conn = _connect_tree_db(tdir)
+    try:
+        cur = conn.execute("DELETE FROM artifacts WHERE group_id = ?", (group_id,))
+        conn.commit()
+        return cur.rowcount
     finally:
         conn.close()
 
@@ -2066,15 +2089,36 @@ def import_gedcom_media_item(
         dest = uploads_dir / safe_name
         if dest.exists():
             dest = uploads_dir / f"{dest.stem}_{uuid.uuid4().hex[:5]}{dest.suffix}"
-        req = urllib.request.Request(
-            src,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) KinshipDesk/0.8"},
-        )
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            data = resp.read()
-            if not data:
-                raise ValueError("Удалённый файл пуст.")
-            dest.write_bytes(data)
+        host_low = (parsed.netloc or "").lower()
+        hdrs = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Accept-Language": "uk-UA,uk;q=0.9,en-US;q=0.8,en;q=0.7",
+        }
+        if "myheritage" in host_low or "mhcache" in host_low:
+            hdrs["Referer"] = "https://www.myheritage.com/"
+        req = urllib.request.Request(src, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = resp.read()
+                if not data:
+                    raise ValueError("Remote file is empty." if load_config().get("language", "uk") == "en" else "Віддалений файл порожній.")
+                dest.write_bytes(data)
+        except urllib.error.HTTPError as http_err:
+            is_en = load_config().get("language", "uk") == "en"
+            if http_err.code in (401, 403, 410):
+                if is_en:
+                    raise RuntimeError(
+                        f"Remote GEDCOM link expired or requires login (HTTP {http_err.code}). "
+                        "MyHeritage/CDN links in GEDCOM files are temporary. Export a fresh GEDCOM and click 'Update GED', "
+                        "or upload the image directly in the Artifacts tab."
+                    ) from http_err
+                raise RuntimeError(
+                    f"Посилання на файл із GEDCOM застаріло або вимагає входу (HTTP {http_err.code}). "
+                    "Посилання MyHeritage/CDN у файлі GEDCOM мають обмежений строк дії. "
+                    "Щоб зберегти фото локально: експортуйте свіжий GEDCOM і натисніть «Онов. GED», або завантажте файл вручну через форму «Артефакти»."
+                ) from http_err
+            raise
     else:
         local_p = Path(src)
         if not local_p.is_file():

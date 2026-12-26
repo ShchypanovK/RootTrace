@@ -652,12 +652,33 @@ def build_case_prompt(
                 "## Уже сохранённые артефакты, сканы и расшифровки по этому делу",
                 "- Если ниже есть локальные файлы в `uploads/` или готовые расшифровки документов, **обязательно изучи их в первую очередь** и используй извлечённые даты, приходы, отчества, имена свидетелей и архивные шифры для уточнения поиска.",
             ]
+            seen_groups = set()
+            grouped_map: Dict[str, List[Dict[str, Any]]] = {}
             for a in detail["artifacts"]:
-                loc = a.get("file_rel_path") or a.get("source_url") or "без ссылки"
-                lines.append(f"- [{a['status']}] **{a['title']}** ({a['artifact_type']}) — `{loc}`")
-                if a.get("ocr_text"):
-                    snippet = " ".join(str(a["ocr_text"]).split())[:2000]
-                    lines.append(f"  - Расшифровка документа: {snippet}")
+                gid = (a.get("group_id") or "").strip()
+                if gid:
+                    grouped_map.setdefault(gid, []).append(a)
+            for a in detail["artifacts"]:
+                gid = (a.get("group_id") or "").strip()
+                if gid and len(grouped_map.get(gid, [])) >= 2:
+                    if gid in seen_groups:
+                        continue
+                    seen_groups.add(gid)
+                    pages = sorted(grouped_map[gid], key=lambda x: (x.get("page_num") or 0, x.get("title") or ""))
+                    gtitle = pages[0].get("group_title") or pages[0].get("title") or "Многостраничный документ"
+                    lines.append(f"- [{pages[0]['status']}] **Многостраничный документ: {gtitle}** ({len(pages)} стр., {pages[0]['artifact_type']}) — изучи все страницы как единый документ:")
+                    for pg in pages:
+                        loc = pg.get("file_rel_path") or pg.get("source_url") or "без ссылки"
+                        lines.append(f"  - Стр. {pg.get('page_num') or ''}: `{loc}`")
+                        if pg.get("ocr_text"):
+                            snippet = " ".join(str(pg["ocr_text"]).split())[:2000]
+                            lines.append(f"    - Расшифровка: {snippet}")
+                else:
+                    loc = a.get("file_rel_path") or a.get("source_url") or "без ссылки"
+                    lines.append(f"- [{a['status']}] **{a['title']}** ({a['artifact_type']}) — `{loc}`")
+                    if a.get("ocr_text"):
+                        snippet = " ".join(str(a["ocr_text"]).split())[:2000]
+                        lines.append(f"  - Расшифровка документа: {snippet}")
 
     if detail["search_logs"]:
         lines += ["", "## Уже проверенные базы (не дублировать без новых зацепок)"]

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
@@ -36,6 +37,7 @@ from storage import (
     remove_standalone_link,
     create_tree_from_gedcom,
     delete_artifact,
+    delete_artifact_group,
     delete_place_cache,
     delete_standalone_person,
     delete_tree,
@@ -77,7 +79,7 @@ ensure_dirs()
 ensure_standalone_workspace()
 cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.1.1")
+app = FastAPI(title="RootTrace", version="1.1.2")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -454,51 +456,132 @@ def api_person_lineage(
 
 # ---------------- Artifacts & Uploads ----------------
 
+def _natural_sort_key(name: str):
+    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", name or "")]
+
+
+async def _save_upload_file(uploads_dir: Path, uf: UploadFile) -> str:
+    safe_name = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁіїєґІЇЄҐ._-]+", "_", Path(uf.filename or "document").name).strip("_") or "document"
+    dest = uploads_dir / safe_name
+    if dest.exists():
+        stem, suf = Path(safe_name).stem, Path(safe_name).suffix
+        idx = 2
+        while (uploads_dir / f"{stem}_{idx}{suf}").exists():
+            idx += 1
+        safe_name = f"{stem}_{idx}{suf}"
+        dest = uploads_dir / safe_name
+    dest.write_bytes(await uf.read())
+    return f"uploads/{safe_name}"
+
+
 @app.post("/api/trees/{tree_id}/persons/{person_xref}/artifacts")
 async def api_add_artifact(
     tree_id: str,
     person_xref: str,
-    title: str = Form(...),
+    title: str = Form(""),
     artifact_type: str = Form("document"),
     source_url: str = Form(""),
     status: str = Form("single-source"),
     notes: str = Form(""),
+    group_as_single: bool = Form(True),
     file: Optional[UploadFile] = File(None),
+    files: Optional[List[UploadFile]] = File(None),
 ):
-    file_rel = ""
+    upload_list: List[UploadFile] = []
     if file and file.filename:
-        cdir = get_case_dir(tree_id, person_xref)
-        uploads_dir = cdir / "uploads"
-        uploads_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁіїєґІЇЄҐ._-]+", "_", Path(file.filename).name).strip("_") or "document"
-        dest = uploads_dir / safe_name
-        if dest.exists():
-            stem, suf = Path(safe_name).stem, Path(safe_name).suffix
-            idx = 2
-            while (uploads_dir / f"{stem}_{idx}{suf}").exists():
-                idx += 1
-            safe_name = f"{stem}_{idx}{suf}"
-            dest = uploads_dir / safe_name
-        dest.write_bytes(await file.read())
-        file_rel = f"uploads/{safe_name}"
+        upload_list.append(file)
+    if files:
+        for f_item in files:
+            if f_item and f_item.filename:
+                upload_list.append(f_item)
 
-    art = add_artifact(
-        tree_id=tree_id,
-        person_xref=person_xref,
-        title=title,
-        artifact_type=artifact_type,
-        source_url=source_url,
-        status=status,
-        notes=notes,
-        file_rel_path=file_rel,
-    )
-    return {"artifact": art}
+    base_title = (title or "").strip()
+    if not upload_list:
+        art = add_artifact(
+            tree_id=tree_id,
+            person_xref=person_xref,
+            title=base_title or "Без назви",
+            artifact_type=artifact_type,
+            source_url=source_url,
+            status=status,
+            notes=notes,
+            file_rel_path="",
+        )
+        return {"artifact": art, "artifacts": [art], "count": 1, "group_id": ""}
+
+    cdir = get_case_dir(tree_id, person_xref)
+    uploads_dir = cdir / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+
+    if len(upload_list) == 1:
+        uf = upload_list[0]
+        file_rel = await _save_upload_file(uploads_dir, uf)
+        art = add_artifact(
+            tree_id=tree_id,
+            person_xref=person_xref,
+            title=base_title or Path(uf.filename or "document").stem,
+            artifact_type=artifact_type,
+            source_url=source_url,
+            status=status,
+            notes=notes,
+            file_rel_path=file_rel,
+        )
+        return {"artifact": art, "artifacts": [art], "count": 1, "group_id": ""}
+
+    # Multiple files uploaded together
+    upload_list.sort(key=lambda u: _natural_sort_key(u.filename or ""))
+    is_en = load_config().get("language", "uk") == "en"
+    page_lbl = "p." if is_en else "стор."
+    total = len(upload_list)
+    created: List[Dict[str, Any]] = []
+    grp_id = f"grp_{uuid.uuid4().hex[:8]}" if group_as_single else ""
+    grp_title = base_title or Path(upload_list[0].filename or "document").stem
+
+    for idx, uf in enumerate(upload_list, start=1):
+        file_rel = await _save_upload_file(uploads_dir, uf)
+        if group_as_single:
+            item_title = f"{grp_title} ({page_lbl} {idx}/{total})"
+            art = add_artifact(
+                tree_id=tree_id,
+                person_xref=person_xref,
+                title=item_title,
+                artifact_type=artifact_type,
+                source_url=source_url,
+                status=status,
+                notes=notes,
+                file_rel_path=file_rel,
+                group_id=grp_id,
+                group_title=grp_title,
+                page_num=idx,
+            )
+        else:
+            stem = Path(uf.filename or f"file_{idx}").stem
+            item_title = f"{base_title} — {stem}" if base_title else stem
+            art = add_artifact(
+                tree_id=tree_id,
+                person_xref=person_xref,
+                title=item_title,
+                artifact_type=artifact_type,
+                source_url=source_url,
+                status=status,
+                notes=notes,
+                file_rel_path=file_rel,
+            )
+        created.append(art)
+
+    return {"artifact": created[0], "artifacts": created, "count": len(created), "group_id": grp_id}
 
 
 @app.delete("/api/trees/{tree_id}/artifacts/{artifact_id}")
 def api_delete_artifact(tree_id: str, artifact_id: str):
     delete_artifact(tree_id, artifact_id)
     return {"ok": True}
+
+
+@app.delete("/api/trees/{tree_id}/artifact-groups/{group_id}")
+def api_delete_artifact_group(tree_id: str, group_id: str):
+    deleted = delete_artifact_group(tree_id, group_id)
+    return {"ok": True, "deleted": deleted}
 
 
 @app.get("/api/trees/{tree_id}/persons/{person_xref}/files/{rel_path:path}")
@@ -1090,7 +1173,7 @@ def api_import_gedcom_media(tree_id: str, person_xref: str, body: ImportGedcomMe
         )
         return {"artifact": art}
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Не удалось загрузить медиафайл: {exc}")
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/trees/{tree_id}/persons/{person_xref}/artifacts/{artifact_id}/ocr")

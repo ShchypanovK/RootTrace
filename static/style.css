@@ -1829,3 +1829,96 @@ input:focus, select:focus, textarea:focus {
   border: 1px solid var(--border);
   font-size: 12.5px;
 }
+
+
+/* ---------------- v1.1.2: Multi-page artifacts & expired GEDCOM media ---------------- */
+.art-multi-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 10px;
+  background: #f5f0e2;
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.art-multi-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+.art-multi-check input {
+  width: auto;
+  margin: 0;
+}
+.artifact-group-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.artifact-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.artifact-pages-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.artifact-page-tile {
+  width: 108px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fdfbf5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.artifact-page-thumb {
+  width: 94px;
+  height: 76px;
+  object-fit: cover;
+  border-radius: 5px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+}
+.artifact-page-doc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  background: #f2ece0;
+}
+.artifact-page-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+}
+.artifact-page-actions {
+  display: flex;
+  gap: 4px;
+}
+.gedcom-media-thumb-broken {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  background: #f5efe0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  color: var(--muted);
+}

@@ -1,5 +1,5 @@
 #define MyAppName "RootTrace"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.1.2"
 #define MyAppPublisher "Shchypanov K."
 #define MyAppURL "https://github.com/ShchypanovK/RootTrace"
 #define MyAppExeName "RootTrace.exe"
