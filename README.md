@@ -2,7 +2,7 @@
 
 **Local-first Windows genealogy workbench for Ukrainian, Polish, Jewish, Austro-Hungarian & ex-USSR archival research.**
 
-[English](#english) · [Українська](#українська) · [Releases](https://github.com/ShchypanovK/RootTrace/releases) · [Посібник користувача (PDF, UA)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf)
+[English](#english) · [Українська](#українська) · [Releases](https://github.com/ShchypanovK/RootTrace/releases) · [Посібник (UA)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf) · [Guide (EN)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideEN.pdf) · [Poradnik (PL)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuidePL.pdf)
 
 ---
 
@@ -10,7 +10,7 @@
 
 RootTrace gathers everything typically scattered across dozens of browser tabs, scan folders, and notes into one calm local desktop window — powered by your local CLI AI agent (`agy`, `codex`, `claude`, or custom CLI).
 
-> **User Guide (Ukrainian PDF):** [RootTraceUserGuideUA.pdf](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf)
+> **User Guides (PDF):** [English (EN)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideEN.pdf) · [Українська (UA)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuideUA.pdf) · [Polski (PL)](https://github.com/ShchypanovK/RootTrace/blob/main/RootTraceUserGuidePL.pdf)
 
 ### Key Features
 - **Local-First & Private:** All GEDCOM trees, standalone person dossiers, scans, OCR transcripts, and SQLite databases live strictly on your PC inside `data/`. Multiple trees and standalone persons are completely isolated. Potentially living relatives are masked in agent prompts by default.

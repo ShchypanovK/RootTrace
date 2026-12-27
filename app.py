@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from updater import check_all_updates, check_app_update, get_app_update_status, start_app_update_download
+from updater import RELEASE_NOTES, check_all_updates, check_app_update, get_app_update_status, start_app_update_download
 from cli_runner import CLI_PRESETS, build_case_prompt, check_cli_available, get_cli_install_status, start_cli_install, start_cli_run, start_ocr_run, stop_cli_run
 from geo_and_translit import build_routed_databases
 from report_export import (
@@ -79,7 +79,7 @@ ensure_dirs()
 ensure_standalone_workspace()
 cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.1.2")
+app = FastAPI(title="RootTrace", version="1.1.3")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -101,6 +101,7 @@ class ConfigBody(BaseModel):
     has_jewishgen_account: Optional[bool] = None
     has_myheritage_account: Optional[bool] = None
     language: Optional[str] = None
+    last_seen_version: Optional[str] = None
 
 
 class SearchLogBody(BaseModel):
@@ -206,7 +207,7 @@ def index() -> HTMLResponse:
 
 @app.get("/api/config")
 def api_get_config():
-    return {"config": load_config(), "presets": CLI_PRESETS}
+    return {"config": load_config(), "presets": CLI_PRESETS, "app_version": app.version, "release_notes": RELEASE_NOTES}
 
 
 @app.post("/api/config")
@@ -530,8 +531,8 @@ async def api_add_artifact(
 
     # Multiple files uploaded together
     upload_list.sort(key=lambda u: _natural_sort_key(u.filename or ""))
-    is_en = load_config().get("language", "uk") == "en"
-    page_lbl = "p." if is_en else "стор."
+    _lang = load_config().get("language", "uk")
+    page_lbl = "p." if _lang == "en" else ("str." if _lang == "pl" else "стор.")
     total = len(upload_list)
     created: List[Dict[str, Any]] = []
     grp_id = f"grp_{uuid.uuid4().hex[:8]}" if group_as_single else ""

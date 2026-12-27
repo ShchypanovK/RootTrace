@@ -39,6 +39,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "has_jewishgen_account": True,
     "has_myheritage_account": True,
     "language": "uk",
+    "last_seen_version": "",
 }
 
 
@@ -64,7 +65,13 @@ def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     TREES_DIR.mkdir(parents=True, exist_ok=True)
     if not CONFIG_PATH.exists():
-        CONFIG_PATH.write_text(json.dumps(DEFAULT_CONFIG, ensure_ascii=False, indent=2), encoding="utf-8")
+        initial_cfg = dict(DEFAULT_CONFIG)
+        try:
+            from updater import APP_VERSION as _INIT_APP_VER
+            initial_cfg["last_seen_version"] = _INIT_APP_VER
+        except Exception:
+            pass
+        CONFIG_PATH.write_text(json.dumps(initial_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     if not TREES_INDEX_PATH.exists():
         TREES_INDEX_PATH.write_text("[]", encoding="utf-8")
@@ -2102,16 +2109,23 @@ def import_gedcom_media_item(
             with urllib.request.urlopen(req, timeout=25) as resp:
                 data = resp.read()
                 if not data:
-                    raise ValueError("Remote file is empty." if load_config().get("language", "uk") == "en" else "Віддалений файл порожній.")
+                    _lg = load_config().get("language", "uk")
+                    raise ValueError("Remote file is empty." if _lg == "en" else ("Plik zdalny jest pusty." if _lg == "pl" else "Віддалений файл порожній."))
                 dest.write_bytes(data)
         except urllib.error.HTTPError as http_err:
-            is_en = load_config().get("language", "uk") == "en"
+            _lg = load_config().get("language", "uk")
             if http_err.code in (401, 403, 410):
-                if is_en:
+                if _lg == "en":
                     raise RuntimeError(
                         f"Remote GEDCOM link expired or requires login (HTTP {http_err.code}). "
                         "MyHeritage/CDN links in GEDCOM files are temporary. Export a fresh GEDCOM and click 'Update GED', "
                         "or upload the image directly in the Artifacts tab."
+                    ) from http_err
+                if _lg == "pl":
+                    raise RuntimeError(
+                        f"Link do pliku z GEDCOM wygasł lub wymaga logowania (HTTP {http_err.code}). "
+                        "Linki MyHeritage/CDN w pliku GEDCOM są tymczasowe. Wyeksportuj świeży GEDCOM i kliknij «Aktual. GED» "
+                        "lub dodaj plik ręcznie w zakładce «Artefakty»."
                     ) from http_err
                 raise RuntimeError(
                     f"Посилання на файл із GEDCOM застаріло або вимагає входу (HTTP {http_err.code}). "
@@ -2137,7 +2151,7 @@ def import_gedcom_media_item(
         artifact_type=artifact_type or "document",
         source_url=src if is_url else "",
         status="single-source",
-        notes="Imported from GEDCOM media" if load_config().get("language", "uk") == "en" else "Імпортовано з медіафайлів GEDCOM",
+        notes=("Imported from GEDCOM media" if load_config().get("language", "uk") == "en" else ("Zaimportowano z mediów GEDCOM" if load_config().get("language", "uk") == "pl" else "Імпортовано з медіафайлів GEDCOM")),
         file_rel_path=f"uploads/{dest.name}",
     )
 

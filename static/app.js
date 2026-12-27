@@ -42,8 +42,10 @@ function applyI18n() {
   document.title = t("appTitle");
   const btnUk = document.getElementById("btnLangUk");
   const btnEn = document.getElementById("btnLangEn");
+  const btnPl = document.getElementById("btnLangPl");
   if (btnUk) btnUk.classList.toggle("active", state.lang === "uk");
   if (btnEn) btnEn.classList.toggle("active", state.lang === "en");
+  if (btnPl) btnPl.classList.toggle("active", state.lang === "pl");
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const k = el.getAttribute("data-i18n");
@@ -64,14 +66,14 @@ function applyI18n() {
   const archInput = document.getElementById("letterArchiveName");
   if (archInput) {
     const val = (archInput.value || "").trim();
-    if (!val || val === "Державний архів" || val === "State Archive" || val === "Государственный архив") {
+    if (!val || val === "Державний архів" || val === "State Archive" || val === "Archiwum Państwowe" || val === "Государственный архив") {
       archInput.value = t("defaultArchiveName");
     }
   }
 }
 
 window.setLanguage = async function (lang) {
-  const clean = lang === "en" ? "en" : "uk";
+  const clean = ["uk", "en", "pl"].includes(lang) ? lang : "uk";
   if (state.lang === clean) return;
   state.lang = clean;
   applyI18n();
@@ -246,6 +248,7 @@ function openInAppViewer(url, title, isHtml = true, allowWordExport = false) {
   $("reportViewerExternal").href = url;
   $("btnViewerSaveWord").classList.toggle("hidden", !allowWordExport);
   $("shareToastBar").classList.add("hidden");
+  updateAiMenuLabels();
   viewer.classList.remove("hidden");
   viewer.scrollTop = 0;
 
@@ -266,6 +269,7 @@ function openInAppViewer(url, title, isHtml = true, allowWordExport = false) {
           });
           const h = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight, 520);
           frame.style.height = `${h + 36}px`;
+          attachReportSelectionToolbar(doc, frame);
         }
       } catch (_) {
         frame.style.height = "82vh";
@@ -2787,12 +2791,15 @@ async function initApp() {
     const data = await api("/api/config");
     state.config = data.config || {};
     state.presets = data.presets || {};
-    state.lang = state.config.language === "en" ? "en" : "uk";
+    state.appVersion = data.app_version || "";
+    state.releaseNotes = data.release_notes || {};
+    state.lang = ["uk", "en", "pl"].includes(state.config.language) ? state.config.language : "uk";
   } catch (_) {
     state.lang = "uk";
   }
   applyI18n();
   await Promise.all([loadTrees(), loadStandalonePersons()]);
+  maybeShowWhatsNewOnStartup();
   checkAppUpdateOnStartup();
 }
 
@@ -2905,6 +2912,116 @@ async function checkAppUpdateOnStartup() {
   } catch (_) {
     // Offline or GitHub rate-limited — stay completely silent
   }
+}
+
+
+/* ---------------- What's New Modal (post-update changelog) ---------------- */
+
+function _parseSemverArr(v) {
+  return String(v || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+}
+function _cmpSemverDesc(a, b) {
+  const pa = _parseSemverArr(a);
+  const pb = _parseSemverArr(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pb[i] || 0) - (pa[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+let _whatsNewWasAutoOpened = false;
+
+async function markWhatsNewVersionSeen() {
+  const ver = state.appVersion || "";
+  if (!ver) return;
+  if (state.config && state.config.last_seen_version === ver) return;
+  if (!state.config) state.config = {};
+  state.config.last_seen_version = ver;
+  try {
+    await api("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ last_seen_version: ver }),
+    });
+  } catch (_) {}
+}
+
+function openWhatsNewModal(isAuto = false) {
+  const modal = $("modalWhatsNew");
+  const badge = $("whatsNewVersionBadge");
+  const sub = $("whatsNewSubtitle");
+  const listEl = $("whatsNewList");
+  const histWrap = $("whatsNewHistoryWrap");
+  const histBody = $("whatsNewHistoryBody");
+  if (!modal || !listEl) return;
+
+  _whatsNewWasAutoOpened = Boolean(isAuto);
+  const ver = state.appVersion || "1.1.3";
+  const lang = ["uk", "en", "pl"].includes(state.lang) ? state.lang : "uk";
+  const notesMap = state.releaseNotes || {};
+  const allVersions = Object.keys(notesMap).sort(_cmpSemverDesc);
+  const currentEntry = notesMap[ver] || (allVersions.length ? notesMap[allVersions[0]] : null);
+
+  if (badge) badge.textContent = `v${ver.replace(/^v/i, "")}`;
+  if (sub) {
+    sub.textContent = isAuto ? t("whatsNewSubtitle") : t("whatsNewManualSubtitle");
+  }
+
+  const items = (currentEntry && (currentEntry[lang] || currentEntry.uk || currentEntry.en)) || [];
+  if (items.length) {
+    listEl.innerHTML = items.map((line) => `<li>${esc(line)}</li>`).join("");
+  } else {
+    listEl.innerHTML = `<li>${esc(t("whatsNewEmpty"))}</li>`;
+  }
+
+  const prevVersions = allVersions.filter((v) => v !== ver);
+  if (histWrap && histBody && prevVersions.length) {
+    histBody.innerHTML = prevVersions.map((pv) => {
+      const entry = notesMap[pv] || {};
+      const pvItems = entry[lang] || entry.uk || entry.en || [];
+      const dt = entry.date ? ` <span class="muted">(${esc(entry.date)})</span>` : "";
+      return `<div><div class="whats-new-prev-ver">v${esc(pv)}${dt}</div><ul class="whats-new-prev-ul">${pvItems.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+    }).join("");
+    histWrap.classList.remove("hidden");
+    histWrap.open = false;
+  } else if (histWrap) {
+    histWrap.classList.add("hidden");
+  }
+
+  modal.classList.remove("hidden");
+}
+
+function closeWhatsNewModal() {
+  const modal = $("modalWhatsNew");
+  if (modal) modal.classList.add("hidden");
+  markWhatsNewVersionSeen();
+}
+
+function maybeShowWhatsNewOnStartup() {
+  const ver = state.appVersion || "";
+  if (!ver) return;
+  const seen = (state.config && state.config.last_seen_version) || "";
+  if (seen !== ver) {
+    openWhatsNewModal(true);
+    markWhatsNewVersionSeen();
+  }
+}
+
+if ($("btnWhatsNewOk")) {
+  $("btnWhatsNewOk").addEventListener("click", closeWhatsNewModal);
+}
+if ($("btnWhatsNewCloseX")) {
+  $("btnWhatsNewCloseX").addEventListener("click", closeWhatsNewModal);
+}
+if ($("btnOpenWhatsNew")) {
+  $("btnOpenWhatsNew").addEventListener("click", () => {
+    closeModals();
+    openWhatsNewModal(false);
+  });
+}
+if ($("brandVersionBadge")) {
+  $("brandVersionBadge").addEventListener("click", () => openWhatsNewModal(false));
 }
 
 initApp();
@@ -3256,5 +3373,238 @@ if ($("btnSaveRelativeLink")) {
     } catch (err) {
       alert(err.message || String(err));
     }
+  });
+}
+
+
+/* ---------------- v1.1.3: Send Report / Highlighted Text to AI (CLI & Web) ---------------- */
+
+function getActiveAiInfo() {
+  const preset = (state.config && state.config.cli_preset) || "agy";
+  const cmd = ((state.config && state.config.cli_command_template) || "").toLowerCase();
+  if (preset.includes("claude") || cmd.includes("claude")) {
+    return { key: "claude", name: "Claude", webUrl: "https://claude.ai/new" };
+  }
+  if (preset.includes("codex") || cmd.includes("codex") || preset.includes("chatgpt")) {
+    return { key: "chatgpt", name: "ChatGPT / Codex", webUrl: "https://chatgpt.com/" };
+  }
+  return { key: "gemini", name: "Gemini", webUrl: "https://gemini.google.com/app" };
+}
+
+function updateAiMenuLabels() {
+  const ai = getActiveAiInfo();
+  const cliBtn = $("btnAiSendCli");
+  if (cliBtn) {
+    cliBtn.textContent = t("aiMenuCli", { ai: ai.name });
+  }
+}
+
+function _buildPersonContextHeader() {
+  const p = state.currentPersonDetail && state.currentPersonDetail.person;
+  if (!p) return state.activePersonName ? `Person: ${state.activePersonName}` : "";
+  const bits = [p.full_name || state.activePersonName];
+  if (p.birth_date || p.birth_place) bits.push(`${t("lblBirth")}: ${p.birth_date || "?"} (${p.birth_place || "?"})`);
+  if (p.death_date || p.death_place) bits.push(`${t("lblDeath")}: ${p.death_date || "?"} (${p.death_place || "?"})`);
+  return bits.join(" | ");
+}
+
+async function sendReportToAi(target, selectedText = "", selectedHref = "") {
+  const menu = $("aiDropdownMenu");
+  if (menu) menu.classList.add("hidden");
+  const pop = document.getElementById("rtTextSelPopover");
+  if (pop) pop.classList.add("hidden");
+
+  const aiActive = getActiveAiInfo();
+  const sel = (selectedText || "").trim();
+  const href = (selectedHref || "").trim();
+
+  if (target === "cli") {
+    closeInAppViewer();
+    // Switch to CLI Search tab
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "agent"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-agent"));
+    const goalInp = $("agentGoal");
+    if (goalInp) {
+      if (sel) {
+        const snippet = sel.length > 420 ? sel.slice(0, 420) + "…" : sel;
+        goalInp.value = `${t("aiCliFollowupPrefix")}«${snippet}»${href ? " (" + href + ")" : ""}`;
+      } else {
+        goalInp.value = t("aiCliFullFollowup");
+      }
+      goalInp.focus();
+      goalInp.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    return;
+  }
+
+  const webTargets = {
+    gemini: { name: "Gemini", url: "https://gemini.google.com/app", supportsQuery: false },
+    chatgpt: { name: "ChatGPT", url: "https://chatgpt.com/", supportsQuery: true },
+    claude: { name: "Claude", url: "https://claude.ai/new", supportsQuery: true },
+  };
+  const chosen = webTargets[target] || webTargets[aiActive.key] || webTargets.gemini;
+  const ctxLine = _buildPersonContextHeader();
+  let promptText = "";
+
+  if (sel) {
+    promptText =
+      `${t("aiPromptLeadSel")}${ctxLine ? " (" + ctxLine + ")" : ""}:\n\n` +
+      `«${sel}»${href ? "\nURL: " + href : ""}`;
+  } else {
+    const payload = getViewerSharePayload(28000);
+    promptText =
+      `${t("aiPromptLeadFull")}\n` +
+      `${ctxLine ? ctxLine + "\n" : ""}` +
+      `${payload.title}\n\n${payload.bodyText || ""}`.trim();
+  }
+
+  try {
+    await navigator.clipboard.writeText(promptText);
+  } catch (_) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = promptText;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    } catch (_) {}
+  }
+
+  let openUrl = chosen.url;
+  if (sel && chosen.supportsQuery && promptText.length <= 1400) {
+    openUrl = `${chosen.url}?q=${encodeURIComponent(promptText)}`;
+  }
+  window.open(openUrl, "_blank", "noopener");
+
+  const toast = $("shareToastBar");
+  if (toast) {
+    toast.textContent = t("toastAiCopied", { ai: chosen.name });
+    toast.classList.remove("hidden");
+  }
+}
+window.sendReportToAi = sendReportToAi;
+
+if ($("btnAskAiMenu")) {
+  $("btnAskAiMenu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    updateAiMenuLabels();
+    const menu = $("aiDropdownMenu");
+    if (menu) menu.classList.toggle("hidden");
+  });
+}
+document.addEventListener("click", (e) => {
+  const wrap = $("aiDropdownWrap");
+  const menu = $("aiDropdownMenu");
+  if (menu && !menu.classList.contains("hidden") && wrap && !wrap.contains(e.target)) {
+    menu.classList.add("hidden");
+  }
+});
+
+function _getOrCreateSelPopover() {
+  let pop = document.getElementById("rtTextSelPopover");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "rtTextSelPopover";
+    pop.className = "text-sel-popover hidden";
+    document.body.appendChild(pop);
+  }
+  return pop;
+}
+
+function _showSelectionPopover(selText, selHref, clientX, clientY) {
+  const pop = _getOrCreateSelPopover();
+  const ai = getActiveAiInfo();
+  pop.innerHTML = "";
+
+  const btnCli = document.createElement("button");
+  btnCli.type = "button";
+  btnCli.className = "sel-primary";
+  btnCli.textContent = t("aiSelAskCli", { ai: ai.name });
+  btnCli.onmousedown = (ev) => ev.preventDefault();
+  btnCli.onclick = () => sendReportToAi("cli", selText, selHref);
+
+  const btnWeb = document.createElement("button");
+  btnWeb.type = "button";
+  btnWeb.textContent = t("aiSelOpenWeb", { ai: ai.name });
+  btnWeb.onmousedown = (ev) => ev.preventDefault();
+  btnWeb.onclick = () => sendReportToAi(ai.key, selText, selHref);
+
+  const btnCopy = document.createElement("button");
+  btnCopy.type = "button";
+  btnCopy.textContent = t("aiSelCopy");
+  btnCopy.onmousedown = (ev) => ev.preventDefault();
+  btnCopy.onclick = async () => {
+    try { await navigator.clipboard.writeText(selHref ? `${selText} (${selHref})` : selText); } catch (_) {}
+    pop.classList.add("hidden");
+  };
+
+  pop.appendChild(btnCli);
+  pop.appendChild(btnWeb);
+  pop.appendChild(btnCopy);
+  pop.classList.remove("hidden");
+
+  const pw = pop.offsetWidth || 300;
+  const ph = pop.offsetHeight || 36;
+  const left = Math.max(12, Math.min(window.innerWidth - pw - 12, clientX - pw / 2));
+  const top = Math.max(12, clientY - ph - 10);
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
+function attachReportSelectionToolbar(doc, frameEl) {
+  if (!doc || !doc.body) return;
+  const hide = () => {
+    const pop = document.getElementById("rtTextSelPopover");
+    if (pop) pop.classList.add("hidden");
+  };
+  doc.addEventListener("mouseup", () => {
+    setTimeout(() => {
+      const sel = doc.getSelection ? doc.getSelection() : null;
+      const txt = sel ? sel.toString().trim() : "";
+      if (!txt || txt.length < 2) {
+        hide();
+        return;
+      }
+      let href = "";
+      try {
+        const anchorNode = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+        const link = anchorNode && anchorNode.closest ? anchorNode.closest("a[href]") : null;
+        if (link) href = link.getAttribute("href") || "";
+      } catch (_) {}
+      try {
+        const range = sel.getRangeAt(0);
+        const rect = range.getBoundingClientRect();
+        const fRect = frameEl.getBoundingClientRect();
+        _showSelectionPopover(txt, href, fRect.left + rect.left + rect.width / 2, fRect.top + rect.top);
+      } catch (_) {}
+    }, 10);
+  });
+  doc.addEventListener("mousedown", () => hide());
+}
+
+if ($("reportViewerText")) {
+  $("reportViewerText").addEventListener("mouseup", () => {
+    setTimeout(() => {
+      const sel = window.getSelection();
+      const txt = sel ? sel.toString().trim() : "";
+      const pop = document.getElementById("rtTextSelPopover");
+      if (!txt || txt.length < 2) {
+        if (pop) pop.classList.add("hidden");
+        return;
+      }
+      try {
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        _showSelectionPopover(txt, "", rect.left + rect.width / 2, rect.top);
+      } catch (_) {}
+    }, 10);
+  });
+}
+if ($("reportViewer")) {
+  $("reportViewer").addEventListener("scroll", () => {
+    const pop = document.getElementById("rtTextSelPopover");
+    if (pop) pop.classList.add("hidden");
   });
 }

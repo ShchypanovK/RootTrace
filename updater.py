@@ -16,9 +16,76 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 APP_REPO = "ShchypanovK/RootTrace"
 SKILL_REPO = "DenisSergeevitch/ex-ussr-kinship-research"
+
+RELEASE_NOTES: Dict[str, Dict[str, Any]] = {
+    "1.1.3": {
+        "date": "2026-12-27",
+        "uk": [
+            "🤖 Меню «Передати в ШІ ▾» у переглядачі звітів: передавайте готовий звіт у CLI-агент для поглибленого пошуку або копіюйте контекст у веб-чати Gemini, ChatGPT чи Claude в один клік.",
+            "✨ Спливаюча панель при виділенні тексту у звіті: виділіть будь-який рядок, архівний шифр чи посилання — з'являться кнопки «Запитати Gemini / Codex / Claude» (під ваш пресет), «У веб-чат» і «Копіювати».",
+            "🇵🇱 Повна підтримка польської мови інтерфейсу (перемикач UA / EN / PL у верхній панелі).",
+            "🔔 Вікно «Що нового» після автоматичного оновлення програми (також доступне за кліком на версію або в Налаштуваннях).",
+            "📖 Оновлені PDF-гайди користувача українською, англійською та польською мовами."
+        ],
+        "en": [
+            "🤖 'Send to AI ▾' menu in the report viewer: continue researching directly in your CLI agent or copy report context to Gemini, ChatGPT, or Claude web chat in one click.",
+            "✨ Floating text-selection toolbar inside reports: highlight any line, archival call number, or link to get instant 'Ask Gemini / Codex / Claude' (matching your preset), 'Web chat', and 'Copy' actions.",
+            "🇵🇱 Full Polish UI localization (UA / EN / PL switcher in the top bar).",
+            "🔔 Automatic 'What's New' changelog popup after app updates (also accessible anytime by clicking the version badge or in Settings).",
+            "📖 Updated PDF User Guides in Ukrainian, English, and Polish."
+        ],
+        "pl": [
+            "🤖 Menu «Przekaż do AI ▾» w podglądzie raportu: kontynuuj badania w agencie CLI lub kopiuj kontekst do czatu Gemini, ChatGPT albo Claude jednym kliknięciem.",
+            "✨ Pływający pasek zaznaczania tekstu w raporcie: zaznacz dowolną linię, sygnaturę archiwalną lub link, aby użyć «Zapytaj Gemini / Codex / Claude» (zgodnie z presetem), «Do czatu web» lub «Kopiuj».",
+            "🇵🇱 Pełna polska wersja językowa interfejsu (przełącznik UA / EN / PL w górnym panelu).",
+            "🔔 Okno «Co nowego» otwierane automatycznie po aktualizacji programu (dostępne także po kliknięciu numeru wersji lub w Ustawieniach).",
+            "📖 Zaktualizowane przewodniki PDF w języku ukraińskim, angielskim i polskim."
+        ],
+    },
+    "1.1.2": {
+        "date": "2026-12-26",
+        "uk": [
+            "📄 Пакетне завантаження кількох файлів одразу та об'єднання сторінок в один багатосторінковий документ (наприклад, 7 сканів справи про переселення).",
+            "🔒 Покращена обробка медіафайлів із GEDCOM при помилці HTTP 403 (MyHeritage) із підказкою та кнопкою швидкого відкриття посилання."
+        ],
+        "en": [
+            "📄 Multi-file document upload and grouping multiple scans into a single multi-page document card.",
+            "🔒 Improved GEDCOM media handling on HTTP 403 (MyHeritage) with clear guidance and a direct 'Open URL' button."
+        ],
+        "pl": [
+            "📄 Wieloplikowe dodawanie dokumentów i łączenie wielu skanów w jeden wielostronicowy dokument.",
+            "🔒 Ulepszona obsługa plików z GEDCOM przy błędzie HTTP 403 (MyHeritage) z podpowiedzią i przyciskiem otwierania linku."
+        ],
+    },
+    "1.1.1": {
+        "date": "2026-12-25",
+        "uk": [
+            "🛠️ Виправлено помилку відкриття модального вікна «Пов'язати родича» та додано відсутні ключі локалізації."
+        ],
+        "en": [
+            "🛠️ Fixed the 'Link Relative' modal opening error and added missing localization keys."
+        ],
+        "pl": [
+            "🛠️ Naprawiono błąd otwierania okna «Powiąż krewnego» i uzupełniono brakujące klucze tłumaczeń."
+        ],
+    },
+    "1.1.0": {
+        "date": "2026-12-24",
+        "uk": [
+            "🔗 Об'єднання окремих карток родичів (подружжя, батьки, діти, брати/сестри) з автоматичним урахуванням родинних зв'язків під час ШІ-пошуку."
+        ],
+        "en": [
+            "🔗 Linking standalone person cards (spouses, parents, children, siblings) so AI research automatically accounts for family relationships."
+        ],
+        "pl": [
+            "🔗 Łączenie osobnych kart krewnych (małżonkowie, rodzice, dzieci, rodzeństwo) z automatycznym uwzględnianiem pokrewieństwa w wyszukiwaniu AI."
+        ],
+    },
+}
+
 
 _UA = f"RootTrace/{APP_VERSION} (+https://github.com/{APP_REPO})"
 
