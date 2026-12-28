@@ -16,11 +16,23 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.1.4"
 APP_REPO = "ShchypanovK/RootTrace"
 SKILL_REPO = "DenisSergeevitch/ex-ussr-kinship-research"
 
 RELEASE_NOTES: Dict[str, Dict[str, Any]] = {
+    "1.1.4": {
+        "date": "2026-12-28",
+        "uk": [
+            "🛠️ Виправлено передачу повного тексту звіту в веб-чати Gemini, ChatGPT та Claude: тепер у буфер обміну копіюється увесь звіт дослідження разом із контекстом персони, а не лише заголовок."
+        ],
+        "en": [
+            "🛠️ Fixed sending full report text to Gemini, ChatGPT, and Claude web chats: the entire research report is now copied to the clipboard along with person context, not just the header."
+        ],
+        "pl": [
+            "🛠️ Naprawiono przekazywanie pełnej treści raportu do czatów Gemini, ChatGPT i Claude: do schowka kopiowany jest teraz cały raport z kontekstem osoby, a nie tylko nagłówek."
+        ],
+    },
     "1.1.3": {
         "date": "2026-12-27",
         "uk": [

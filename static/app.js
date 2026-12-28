@@ -325,7 +325,7 @@ function getViewerSharePayload(maxChars = 600) {
     ? `${title}\n\n${snippet}${normalized.length > maxChars ? "..." : ""}`
     : title;
   const fullCopyText = normalized ? `${title}\n\n${normalized}` : title;
-  return { title, shortText, fullCopyText };
+  return { title, bodyText: normalized, shortText, fullCopyText };
 }
 
 $("btnViewerSaveWord").addEventListener("click", async () => {
@@ -2957,7 +2957,7 @@ function openWhatsNewModal(isAuto = false) {
   if (!modal || !listEl) return;
 
   _whatsNewWasAutoOpened = Boolean(isAuto);
-  const ver = state.appVersion || "1.1.3";
+  const ver = state.appVersion || "1.1.4";
   const lang = ["uk", "en", "pl"].includes(state.lang) ? state.lang : "uk";
   const notesMap = state.releaseNotes || {};
   const allVersions = Object.keys(notesMap).sort(_cmpSemverDesc);
@@ -3451,11 +3451,12 @@ async function sendReportToAi(target, selectedText = "", selectedHref = "") {
       `${t("aiPromptLeadSel")}${ctxLine ? " (" + ctxLine + ")" : ""}:\n\n` +
       `«${sel}»${href ? "\nURL: " + href : ""}`;
   } else {
-    const payload = getViewerSharePayload(28000);
+    const payload = getViewerSharePayload(40000);
+    const reportBody = (payload.bodyText || "").slice(0, 40000);
     promptText =
       `${t("aiPromptLeadFull")}\n` +
       `${ctxLine ? ctxLine + "\n" : ""}` +
-      `${payload.title}\n\n${payload.bodyText || ""}`.trim();
+      `${payload.title}\n\n${reportBody}`.trim();
   }
 
   try {

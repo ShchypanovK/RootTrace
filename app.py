@@ -79,7 +79,7 @@ ensure_dirs()
 ensure_standalone_workspace()
 cleanup_stale_running_runs()
 
-app = FastAPI(title="RootTrace", version="1.1.3")
+app = FastAPI(title="RootTrace", version="1.1.4")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
